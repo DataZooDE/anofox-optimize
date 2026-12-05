@@ -87,4 +87,77 @@ idx_t SettleInItemOrder(const vector<double> &sizes, double capacity, vector<idx
 	return members.size();
 }
 
+// ── several dimensions (#43) ─────────────────────────────────────────────────
+// A vector bin or a multi-dimensional knapsack selection fits when the rule
+// above holds in EVERY dimension: `sizes[d]` are dimension d's sizes per item,
+// summed in item order and compared with `capacity[d]`, no tolerance.
+
+//! Whether `members` (ascending item indices), with `extra` added in its
+//! place when it is not INVALID_INDEX, fit in every dimension.
+inline bool ItemOrderFitsAll(const vector<vector<double>> &sizes, const vector<double> &capacity,
+                             const vector<idx_t> &members, idx_t extra = DConstants::INVALID_INDEX) {
+	for (idx_t d = 0; d < capacity.size(); d++) {
+		if (ItemOrderLoad(sizes[d], members, extra) > capacity[d]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+//! SettleInItemOrder over several dimensions. While a group does not fit, its
+//! first item by `move_first`, among those of positive size in a dimension the
+//! group is over in, moves to the first other group it fits in (every
+//! dimension), else to a new group at the end. Precondition, checked: every
+//! item alone fits. Returns the group count.
+template <class MoveFirst>
+idx_t SettleInItemOrderAll(const vector<vector<double>> &sizes, const vector<double> &capacity, vector<idx_t> &group,
+                           idx_t count, MoveFirst move_first) {
+	const idx_t n = group.size();
+	vector<vector<idx_t>> members(count);
+	for (idx_t i = 0; i < n; i++) {
+		for (idx_t d = 0; d < capacity.size(); d++) {
+			if (sizes[d][i] > capacity[d]) {
+				throw InternalException("SettleInItemOrderAll: item %llu of size %f exceeds capacity %f",
+				                        static_cast<uint64_t>(i), sizes[d][i], capacity[d]);
+			}
+		}
+		members[group[i]].push_back(i);
+	}
+	for (idx_t g = 0; g < members.size(); g++) {
+		while (!ItemOrderFitsAll(sizes, capacity, members[g])) {
+			vector<bool> over(capacity.size());
+			for (idx_t d = 0; d < capacity.size(); d++) {
+				over[d] = ItemOrderLoad(sizes[d], members[g]) > capacity[d];
+			}
+			// The group is over a capacity > 0 somewhere, so some member has
+			// positive size in an over dimension.
+			idx_t item = DConstants::INVALID_INDEX;
+			for (auto i : members[g]) {
+				bool in_over = false;
+				for (idx_t d = 0; d < capacity.size() && !in_over; d++) {
+					in_over = over[d] && sizes[d][i] > 0;
+				}
+				if (in_over && (item == DConstants::INVALID_INDEX || move_first(i, item))) {
+					item = i;
+				}
+			}
+			members[g].erase(std::find(members[g].begin(), members[g].end(), item));
+			idx_t to = members.size();
+			for (idx_t h = 0; h < members.size(); h++) {
+				if (h != g && ItemOrderFitsAll(sizes, capacity, members[h], item)) {
+					to = h;
+					break;
+				}
+			}
+			if (to == members.size()) {
+				members.emplace_back();
+			}
+			auto &into = members[to];
+			into.insert(std::lower_bound(into.begin(), into.end(), item), item);
+			group[item] = to;
+		}
+	}
+	return members.size();
+}
+
 } // namespace duckdb

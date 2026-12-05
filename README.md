@@ -7,8 +7,10 @@
 
 **Combinatorial decision algorithms as DuckDB functions.** Pack containers,
 choose an assortment, sequence a machine, allocate a portfolio — in SQL,
-against the tables the data already lives in. No solver process, no external
-service, no modelling language.
+plan lot sizes against capacity, allocate scarce supply — in SQL, against the
+tables the data already lives in. No solver process, no external service, no
+modelling language: the LP/MIP solver ([HiGHS](https://highs.dev)) behind the
+fixed problem templates is compiled into the extension, DuckDB-Wasm included.
 
 > **Built for AI pair-programming.** anofox-optimize ships an installable
 > **Claude Code plugin**: five skills that take an assistant from a business
@@ -29,7 +31,7 @@ FROM cartons;
 
 ## What it does
 
-Eight families, each solving one decision shape. Every member of a family
+Thirteen families, each solving one decision shape. Every member of a family
 shares an identical signature, so swapping one identifier swaps the algorithm
 and nothing else.
 
@@ -42,6 +44,11 @@ and nothing else.
 | `schedule_*` | order jobs against due dates with setups | `opt_schedule_best_of` |
 | `assortment_*` | choose what to stock when products interact | `opt_assortment_best_of` |
 | `portfolio_*` | choose assets and weights under a holding limit | `opt_portfolio_best_of` |
+| `mckp_*` | one option per unit under shared budgets | `opt_mckp_best_of` |
+| `lotsize_*` | production quantities per item and period under capacity, with setups, BOM, demand scenarios | `opt_lotsize_best_of` |
+| `transport_*` | allocate scarce supply to customers over lanes | `opt_transport_best_of` |
+| `knapsack_md_*` | pick a subset under several capacities at once | `opt_knapsack_md_best_of` |
+| `pack_vector_*` | fit items into fewest containers, several capacities each | `opt_pack_vector_best_of` |
 | `matrix_from_triples` | build a matrix from `(from, to, value)` rows | — |
 
 Every function has a short `opt_` alias: `anofox_optimize_pack_best_of` and
@@ -73,15 +80,41 @@ FROM shipments;
 
 ## Honesty about guarantees
 
+Every answer says what it proves. Each scalar result STRUCT ends with three
+fields, and every `_by` long form carries them as columns right before
+`row_order`:
+
+- **`guarantee`**: `'exact'` (proven optimal, gap 0), `'feasible'` (valid,
+  with a proven bound and a gap: a solver stopped at its time or gap limit),
+  `'heuristic'` (valid, optimality not proven) or `'refused'` (the instance
+  is outside the member's documented limits; every other field is NULL);
+- **`bound`**: a proven bound on the family's primary objective, which each
+  description names (a lower bound when minimizing, an upper bound when
+  maximizing), NULL when none is known;
+- **`gap`**: `|objective - bound| / max(|objective|, 1)`, NULL without a bound.
+
 `schedule_exact` returns a **proven optimum** and refuses what it cannot
-solve. `knapsack_best_of` (also callable as `knapsack_exact`, an alias)
-returns one only when its dynamic program ran, inside a cell and memory
-limit, with weights in multiples of 0.0001 whose sums are exact in doubles (a
+solve. `knapsack_best_of` (also callable as `knapsack_exact`, an alias) is
+`'exact'` only when its dynamic program ran, inside a cell and memory limit,
+on weights in multiples of 0.0001 and its answer fit in doubles as it was (a
 selection fits when its weights, summed in doubles, are within capacity, so
-0.1 + 0.2 does not fit 0.3). Past the limits it silently returns its best
-greedy answer, and nothing in the result says which case occurred; see
+0.1 + 0.2 does not fit 0.3). Past the limits it returns its best greedy
+answer labelled `'heuristic'`, with the Dantzig (LP) bound; see
 [docs/theory/02](docs/theory/02-packing-and-knapsack.md#knapsack-knapsack_).
-Everything else is heuristic and comes with no guarantee attached.
+The heuristic members carry simple bounds (the L1 bound for packing and waves,
+cheapest-setup bounds for sequencing and scheduling, Dantzig for knapsack), and
+one that meets its bound is reported `'exact'`. Those bounds are weak on hard
+instances, so a large gap may be the bound's fault rather than the answer's.
+Assortment and portfolio compute no bound: always `'heuristic'`, bound NULL.
+
+`mckp_*`, `lotsize_*`, `transport_*` and the `exact` members of `knapsack_md_*`
+and `pack_vector_*` solve a fixed LP/MIP model with HiGHS. Users never write
+constraints; when the model is infeasible the result says so
+(`status = 'infeasible'`, no plan) and names the constraint group that cannot
+be met, such as `'capacity[oven,p3]'` or `'budget[1]'`. Two settings control
+the solver: `SET anofox_optimize_time_limit = 10` (seconds; 5 on DuckDB-Wasm)
+and `SET anofox_optimize_mip_gap = 0`. An answer cut off by the time limit is
+`'feasible'` and may differ between machines.
 
 Each family also ships a deliberately **weak** member (`pack_next_fit`,
 `portfolio_top_return`, `assortment_top_margin`, `sequence_as_given`). You
@@ -91,16 +124,23 @@ need an honest baseline to know whether optimizing bought you anything, and
 Functions that would blow up refuse rather than hang: `schedule_exact` rejects
 more than 14 jobs with an error naming the heuristic to use instead.
 
-## Two ways to pick the wrong function
+## Two ways to pick the wrong function, and the guards against them
 
-Both are silent, so they are worth reading before you start:
+Both used to return a confident answer to the wrong question. Now each one
+asks you to say what you mean:
 
-- **`assortment_*` vs `assortment_recapture_*`** take identical arguments and
-  model opposite economics — products cannibalising each other, versus demand
-  flowing to survivors when you delist. Using the wrong one is worse than not
-  optimizing at all.
+- **Assortment economics.** The same shelf data can be scored two opposite
+  ways — listed products cannibalizing each other, or the demand of delisted
+  products moving to the survivors — and optimizing the wrong one is worse than
+  not optimizing at all. `assortment_*` therefore takes a required
+  `demand_on_delist`: `'cannibalize'` or `'recapture'`, as the fifth argument of
+  every member and as `demand_on_delist :=` in `assortment_by`. There is no
+  default; the value is echoed in the result. (The former
+  `assortment_recapture_*` family is now `demand_on_delist := 'recapture'`.)
 - **`sequence_*` vs `schedule_*`** both order jobs, but only `schedule_*`
-  knows about due dates.
+  knows about due dates. `sequence_by` refuses data with a `due`, `due_date`
+  or `deadline` column and points to `schedule_by`; `ignore_due := true`
+  overrides.
 
 See [Choosing a Family](docs/guides/02-choosing-a-family.md).
 
@@ -134,11 +174,14 @@ SELECT anofox_plot(t) FROM opt_schedule_objectives_by('jobs', 'job', 'minutes', 
   solvers since v2026.10.26).
 - **`row_order`** (the last column of every producer) numbers the rows 1..n in the
   producer's own order, so a consumer can keep it: `list(t ORDER BY t.row_order)`.
+- **`guarantee`, `bound`, `gap`** come right before it in every long form, the
+  solver's certificate for that algorithm; every summary reports them as the
+  metrics `bound`, `gap` and `proven_optimal`.
 - **`group_col` splits the rows into instances**, e.g. one packing per warehouse.
   In a schedule each group is a machine: one lane of the Gantt chart. The assignment
   plot does not separate groups, so plot packings and waves one group at a time
   (`WHERE site = 'w1'`).
-- `knapsack_by`, `assortment_by` and `assortment_recapture_by` plot which items
+- `knapsack_by` and `assortment_by` plot which items
   were picked (`selection`), `sequence_by` the run order with its cumulative setup
   (`sequence`), and `portfolio_by` the weights (`weights`). Their
   `*_objectives_by` plot as model comparisons.
@@ -162,7 +205,7 @@ The skills follow the work rather than the function list (the list is in
 
 | Skill | Covers |
 |---|---|
-| `anofox-optimize-formulate` | business problem → family and member; cannibalisation vs recapture; sequencing vs scheduling |
+| `anofox-optimize-formulate` | business problem → family and member; cannibalize vs recapture; sequencing vs scheduling |
 | `anofox-optimize-data-prep` | ordered lists, 1-based results, `opt_matrix_from_triples`, the (n+1)² schedule matrix, pairs tables |
 | `anofox-optimize-solve` | the `*_by` long forms per group and algorithm, scalar solvers, joining back to rows |
 | `anofox-optimize-evaluate` | `*_objectives_by`, feasibility checks, bounds, exact and weak members, tests that can fail |
@@ -226,6 +269,16 @@ exact.
 make test        # every test/sql/*.test
 make check-docs  # every SQL example in README, docs/ and the skills
 ```
+
+`make test_siblings` is an **online, manual** check, not part of `make test`
+and not run in CI: it downloads released sibling extensions and pipes their
+output into the families (`test/sql_integration/*.sql`) — anofox_similarity's
+BOM explosion into `opt_lotsize_by(bom_data := ...)`, anofox_forecast's
+forecast and its interval into lotsize demand and demand scenarios, and
+anofox_inventory's Wagner-Whitin cost against `opt_lotsize_exact`. A sibling
+that cannot be downloaded is reported as SKIP-NETWORK, not as a failure. A
+local build (its version is a commit hash) needs
+`make test_siblings SIBLING_ARGS=--allow-metadata-mismatch`.
 
 ## Telemetry
 

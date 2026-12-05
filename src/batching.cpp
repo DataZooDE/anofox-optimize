@@ -5,6 +5,7 @@
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "duckdb/parser/parsed_data/create_scalar_function_info.hpp"
 
+#include "certificate_row.hpp"
 #include "item_order_fit.hpp"
 #include "register_alias.hpp"
 #include "duckdb_compat/list_vector.hpp"
@@ -127,6 +128,45 @@ Waves BestOfWaves(const vector<double> &items, const vector<double> &priority, d
 	return best;
 }
 
+//! A lower bound on avg_weighted_wave: the fractional relaxation, where an order
+//! may be split across waves and each unit of it costs (its priority per unit) *
+//! (the wave the unit lands in). Splitting can only help, and in the relaxation
+//! the best fill puts the highest priority per unit first (an exchange
+//! argument), so filling waves of `capacity` in that order is a proven bound.
+//! Orders of size 0 cost their priority * 1 (wave 1). Its wave-count twin is
+//! the L1 bound, ceil(sum of items / capacity), which bounds waves_used.
+double WaveLowerBound(const vector<double> &items, const vector<double> &priority, double capacity) {
+	double weight = 0, cost = 0;
+	vector<idx_t> order;
+	for (idx_t i = 0; i < items.size(); i++) {
+		weight += priority[i];
+		if (items[i] == 0) {
+			cost += priority[i];
+		} else {
+			order.push_back(i);
+		}
+	}
+	if (!(weight > 0)) {
+		return 0;
+	}
+	std::stable_sort(order.begin(), order.end(),
+	                 [&](idx_t a, idx_t b) { return priority[a] / items[a] > priority[b] / items[b]; });
+	double start = 0;
+	for (auto i : order) {
+		const double end = start + items[i];
+		const double density = priority[i] / items[i];
+		// An order is at most one capacity long, so it spans at most two waves.
+		for (double k = std::floor(start / capacity) + 1; (k - 1) * capacity < end; k++) {
+			const double overlap = std::min(end, k * capacity) - std::max(start, (k - 1) * capacity);
+			if (overlap > 0) {
+				cost += density * overlap * k;
+			}
+		}
+		start = end;
+	}
+	return cost / weight;
+}
+
 vector<double> ReadDoubles(Vector &v, idx_t count, idx_t row, const char *what, idx_t expect) {
 	UnifiedVectorFormat data;
 	duckdb_compat::ToUnifiedFormat(v, count, data);
@@ -173,8 +213,8 @@ vector<double> ReadDoubles(Vector &v, idx_t count, idx_t row, const char *what, 
 static void AddBatchingFunction(ExtensionLoader &loader, const string &name,
                                 Waves (*fn)(const vector<double> &, const vector<double> &, double),
                                 const string &description, const string &example, const string &alias_of) {
-	auto return_type = LogicalType::STRUCT({{"wave", LogicalType::LIST(LogicalType::BIGINT)},
-	                                        {"avg_weighted_wave", LogicalType::DOUBLE}});
+	auto return_type = StructWithCertificate(
+	    {{"wave", LogicalType::LIST(LogicalType::BIGINT)}, {"avg_weighted_wave", LogicalType::DOUBLE}});
 	ScalarFunction function(
 	    duckdb_compat::FunctionName(name),
 	    {LogicalType::LIST(LogicalType::DOUBLE), LogicalType::LIST(LogicalType::DOUBLE),
@@ -232,6 +272,8 @@ static void AddBatchingFunction(ExtensionLoader &loader, const string &name,
 				    child[offset + i] = static_cast<int64_t>(w.wave[i]);
 			    }
 			    offset += w.wave.size();
+			    PutCertificate(entries, row,
+			                   CertifyMinimum(w.avg_weighted_wave, WaveLowerBound(items, priority, capacity)));
 		    }
 		    duckdb_compat::MutableValidity(ListVector::GetEntry(wave_vec)).SetAllValid(offset);
 		    ListVector::SetListSize(wave_vec, offset);
@@ -258,7 +300,11 @@ void RegisterBatchingFunctions(ExtensionLoader &loader) {
 	    "items, summed in input order in doubles, are at most the capacity; the repair "
 	    "that enforces this may move an order into an EARLIER wave than the algorithm "
 	    "placed it, so it can ship sooner, and avg_weighted_wave is computed from the "
-	    "waves returned.";
+	    "waves returned. The result ends with guarantee, bound and gap on avg_weighted_wave: bound is a "
+	    "LOWER bound from the fractional relaxation (orders split across waves, the highest priority per "
+	    "unit of work filled first), gap = (avg_weighted_wave - bound) / max(avg_weighted_wave, 1); "
+	    "guarantee is 'heuristic', or 'exact' when the waves meet the bound. No member is exact otherwise, "
+	    "and the bound is weak when orders are large relative to a wave.";
 	const string ex = "([3.0,4.0,5.0],[1.0,5.0,1.0], 7.0)";
 
 	AddBatchingFamily(loader, "wave_as_given", AsGiven,

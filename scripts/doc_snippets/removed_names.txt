@@ -1,0 +1,13 @@
+# Names removed from the catalog that the docs still mention, on purpose: name<TAB>reason.
+opt_assortment_recapture_top_margin	#39: merged into assortment_* with demand_on_delist := 'recapture'; named in the migration table of docs/guides/02-choosing-a-family.md
+anofox_optimize_assortment_recapture_top_margin	#39: merged into assortment_* with demand_on_delist := 'recapture'; named in the migration table of docs/guides/02-choosing-a-family.md
+opt_assortment_recapture_greedy_marginal	#39: merged into assortment_* with demand_on_delist := 'recapture'; named in the migration table of docs/guides/02-choosing-a-family.md
+anofox_optimize_assortment_recapture_greedy_marginal	#39: merged into assortment_* with demand_on_delist := 'recapture'; named in the migration table of docs/guides/02-choosing-a-family.md
+opt_assortment_recapture_local_search	#39: merged into assortment_* with demand_on_delist := 'recapture'; named in the migration table of docs/guides/02-choosing-a-family.md
+anofox_optimize_assortment_recapture_local_search	#39: merged into assortment_* with demand_on_delist := 'recapture'; named in the migration table of docs/guides/02-choosing-a-family.md
+opt_assortment_recapture_best_of	#39: merged into assortment_* with demand_on_delist := 'recapture'; named in the migration table of docs/guides/02-choosing-a-family.md
+anofox_optimize_assortment_recapture_best_of	#39: merged into assortment_* with demand_on_delist := 'recapture'; named in the migration table of docs/guides/02-choosing-a-family.md
+opt_assortment_recapture_by	#39: merged into assortment_* with demand_on_delist := 'recapture'; named in the migration table of docs/guides/02-choosing-a-family.md
+anofox_optimize_assortment_recapture_by	#39: merged into assortment_* with demand_on_delist := 'recapture'; named in the migration table of docs/guides/02-choosing-a-family.md
+opt_assortment_recapture_objectives_by	#39: merged into assortment_* with demand_on_delist := 'recapture'; named in the migration table of docs/guides/02-choosing-a-family.md
+anofox_optimize_assortment_recapture_objectives_by	#39: merged into assortment_* with demand_on_delist := 'recapture'; named in the migration table of docs/guides/02-choosing-a-family.md

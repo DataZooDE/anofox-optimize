@@ -1,0 +1,519 @@
+# name: test/sql/usecase_lotsize.test
+# description: use case, capacitated lot sizing: a bakery's oven plan, proven optimal by an independent SQL DP
+# group: [anofox_optimize]
+
+require anofox_optimize
+
+# ══ 41a: a bakery, 3 items x 6 days x 1 oven, with a short oven day 3 ═════════
+#
+# Bread, cake and rolls are baked in trays of 10 (lot_multiple). Every bake run costs a setup (cleaning, heating)
+# and takes setup minutes of oven time; a loaf takes one oven minute. Day 3 the oven runs only 60 minutes (a
+# maintenance window), which cannot bake day 3's 90 units, so some of it must be baked ahead and held.
+
+statement ok
+CREATE TABLE bk_demand AS SELECT * FROM (VALUES
+ ('bread', 1, 30.0), ('bread', 2, 20.0), ('bread', 3, 40.0), ('bread', 4, 20.0), ('bread', 5, 30.0), ('bread', 6, 20.0),
+ ('cake',  1, 10.0), ('cake',  2, 10.0), ('cake',  3, 20.0), ('cake',  4, 10.0), ('cake',  5, 10.0), ('cake',  6, 10.0),
+ ('rolls', 1, 20.0), ('rolls', 2, 20.0), ('rolls', 3, 30.0), ('rolls', 4, 10.0), ('rolls', 5, 20.0), ('rolls', 6, 20.0))
+ t(item, period, qty);
+
+statement ok
+CREATE TABLE bk_items AS SELECT * FROM (VALUES
+ ('bread', 0.5, 60.0, 20.0, 10.0), ('cake', 1.0, 80.0, 25.0, 10.0), ('rolls', 0.4, 50.0, 15.0, 10.0))
+ t(item, holding_cost, setup_cost, setup_time, lot_multiple);
+
+statement ok
+CREATE TABLE bk_usage AS SELECT item, 'oven' AS resource, 1.0 AS time_per_unit FROM bk_items;
+
+statement ok
+CREATE TABLE bk_capacity AS SELECT 'oven' AS resource, p AS period,
+       CASE WHEN p = 3 THEN 60.0 ELSE 140.0 END AS available FROM range(1, 7) r(p);
+
+# ── the optimum, independently: a DP over the tray inventories ───────────────
+# State after day t: the trays of bread, cake and rolls in stock. A day's decision is the trays of each item to
+# bake; it is allowed when every stock stays >= 0, the oven load (minutes per loaf * loaves + a setup's minutes
+# for each item baked) fits the day, and no stock exceeds what is still due later (a lot larger than that could
+# be cut without raising any cost, as holding costs are positive). The DP keeps the cheapest cost per state, so
+# its minimum on day 6 is the optimum over EVERY plan in trays -- not only zero-inventory plans -- which is the
+# model, since lot_multiple = 10 makes every lot a whole number of trays.
+
+statement ok
+CREATE TABLE bk_step AS
+SELECT t, item, need, coalesce(sum(need) OVER (PARTITION BY item ORDER BY t DESC
+                                              ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS later,
+       lot, h, k, st, u, cap
+FROM (SELECT d.period AS t, d.item, (d.qty / i.lot_multiple)::INT AS need, i.lot_multiple AS lot,
+             i.holding_cost AS h, i.setup_cost AS k, i.setup_time AS st, us.time_per_unit AS u, c.available AS cap
+      FROM bk_demand d JOIN bk_items i USING (item) JOIN bk_usage us USING (item)
+      JOIN bk_capacity c ON c.period = d.period);
+
+statement ok
+CREATE TABLE bk_dp(t INT, b INT, c INT, r INT, cost DOUBLE);
+
+statement ok
+INSERT INTO bk_dp VALUES (0, 0, 0, 0, 0);
+
+statement ok
+CREATE MACRO bk_bake(s_inv, item_, t_) AS TABLE
+SELECT x, s_inv + x - need AS inv, CASE WHEN x > 0 THEN k ELSE 0 END + h * lot * (s_inv + x - need) AS cost,
+       u * lot * x + CASE WHEN x > 0 THEN st ELSE 0 END AS load, cap
+FROM bk_step, range(0, 40) xs(x)
+WHERE item = item_ AND t = t_ AND s_inv + x >= need AND s_inv + x - need <= later;
+
+# One DP stage per day, unrolled: the DuckDB-Wasm harness (test/wasm) has no `loop`.
+
+statement ok
+INSERT INTO bk_dp
+SELECT 1, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
+FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', 1) b, LATERAL bk_bake(s.c, 'cake', 1) c,
+     LATERAL bk_bake(s.r, 'rolls', 1) r
+WHERE s.t = 1 - 1 AND b.load + c.load + r.load <= b.cap
+GROUP BY ALL;
+
+statement ok
+INSERT INTO bk_dp
+SELECT 2, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
+FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', 2) b, LATERAL bk_bake(s.c, 'cake', 2) c,
+     LATERAL bk_bake(s.r, 'rolls', 2) r
+WHERE s.t = 2 - 1 AND b.load + c.load + r.load <= b.cap
+GROUP BY ALL;
+
+statement ok
+INSERT INTO bk_dp
+SELECT 3, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
+FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', 3) b, LATERAL bk_bake(s.c, 'cake', 3) c,
+     LATERAL bk_bake(s.r, 'rolls', 3) r
+WHERE s.t = 3 - 1 AND b.load + c.load + r.load <= b.cap
+GROUP BY ALL;
+
+statement ok
+INSERT INTO bk_dp
+SELECT 4, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
+FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', 4) b, LATERAL bk_bake(s.c, 'cake', 4) c,
+     LATERAL bk_bake(s.r, 'rolls', 4) r
+WHERE s.t = 4 - 1 AND b.load + c.load + r.load <= b.cap
+GROUP BY ALL;
+
+statement ok
+INSERT INTO bk_dp
+SELECT 5, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
+FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', 5) b, LATERAL bk_bake(s.c, 'cake', 5) c,
+     LATERAL bk_bake(s.r, 'rolls', 5) r
+WHERE s.t = 5 - 1 AND b.load + c.load + r.load <= b.cap
+GROUP BY ALL;
+
+statement ok
+INSERT INTO bk_dp
+SELECT 6, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
+FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', 6) b, LATERAL bk_bake(s.c, 'cake', 6) c,
+     LATERAL bk_bake(s.r, 'rolls', 6) r
+WHERE s.t = 6 - 1 AND b.load + c.load + r.load <= b.cap
+GROUP BY ALL;
+
+query I
+SELECT min(cost) FROM bk_dp WHERE t = 6;
+----
+693.0
+
+# ── every member, through the producer ───────────────────────────────────────
+
+statement ok
+CREATE TABLE bk_plan AS
+SELECT * FROM opt_lotsize_by('bk_demand', 'bk_items', 'bk_usage', 'bk_capacity',
+                             algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of']);
+
+statement ok
+CREATE TABLE bk_obj AS
+SELECT * FROM opt_lotsize_objectives_by('bk_demand', 'bk_items', 'bk_usage', 'bk_capacity',
+                                        algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of']);
+
+# exact and best_of reach the DP's optimum and say it is proven.
+query TTT
+SELECT model_id, value, guarantee FROM bk_obj JOIN (SELECT DISTINCT model_id, guarantee FROM bk_plan) USING (model_id)
+WHERE metric = 'total_cost' AND model_id IN ('exact', 'best_of') ORDER BY model_id;
+----
+best_of	693.0	exact
+exact	693.0	exact
+
+# lot_for_lot, the deliberately weak member, is at least 20% worse than the optimum.
+query I
+SELECT value >= 1.2 * (SELECT min(cost) FROM bk_dp WHERE t = 6) FROM bk_obj
+WHERE metric = 'total_cost' AND model_id = 'lot_for_lot';
+----
+true
+
+# Nobody beats the proven optimum, and the uncapacitated Wagner-Whitin cost is a lower bound on it: anofox-inventory's
+# inv_wagner_whitin on each item alone (bread 200, cake 230, rolls 152, derived by hand from the same costs) sums to
+# 582, below 693 -- the short oven day costs the bakery 111.
+query I
+SELECT count(*) FROM bk_obj WHERE metric = 'total_cost' AND value < 693.0;
+----
+0
+
+query I
+SELECT 200.0 + 230.0 + 152.0 <= value FROM bk_obj WHERE metric = 'total_cost' AND model_id = 'exact';
+----
+true
+
+# ── every plan is feasible ───────────────────────────────────────────────────
+# The oven load of each day: per item, minutes per loaf * loaves + the setup minutes when it bakes, summed in item
+# order with list_sum in doubles -- within the day's minutes, with no tolerance.
+query I
+SELECT count(*) FROM (
+  SELECT p.model_id, p.period,
+         list_sum(list(u.time_per_unit * p.production + CASE WHEN p.setup THEN i.setup_time ELSE 0 END
+                       ORDER BY p.item)) AS load, any_value(c.available) AS available
+  FROM bk_plan p JOIN bk_items i USING (item) JOIN bk_usage u USING (item)
+  JOIN bk_capacity c ON c.resource = u.resource AND c.period = p.period
+  GROUP BY ALL) WHERE load > available;
+----
+0
+
+# Inventory balance holds row by row, nothing is backlogged, lots are whole trays and a lot means a setup.
+query I
+SELECT count(*) FROM (
+  SELECT *, coalesce(lag(inventory) OVER (PARTITION BY model_id, item ORDER BY period), 0) AS before FROM bk_plan)
+WHERE inventory <> before + production - demand OR inventory < 0 OR backlog <> 0
+   OR production % 10 <> 0 OR setup <> (production > 0) OR status <> 'feasible' AND status <> 'optimal';
+----
+0
+
+# The optimum bakes ahead of the short day: some stock is held into day 3.
+query I
+SELECT sum(inventory) > 0 FROM bk_plan WHERE model_id = 'exact' AND period = 2;
+----
+true
+
+# ── a holiday order nobody can bake in time ──────────────────────────────────
+# 200 extra cakes for day 3. Days 1-3 offer 340 oven minutes against 400 loaves due by then, so no plan meets the
+# demand: with backlog forbidden (no backlog_cost) every member says infeasible and names the oven on day 3.
+
+statement ok
+CREATE TABLE bk_holiday AS
+SELECT item, period, qty + CASE WHEN item = 'cake' AND period = 3 THEN 200.0 ELSE 0.0 END AS qty FROM bk_demand;
+
+query TTTI
+SELECT model_id, status, violated, count(*) FILTER (WHERE production IS NOT NULL)
+FROM opt_lotsize_by('bk_holiday', 'bk_items', 'bk_usage', 'bk_capacity',
+                    algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of'])
+GROUP BY ALL ORDER BY model_id;
+----
+best_of	infeasible	capacity[oven,p3]	0
+exact	infeasible	capacity[oven,p3]	0
+lot_for_lot	infeasible	capacity[oven,p3]	0
+silver_meal_capacitated	infeasible	capacity[oven,p3]	0
+
+# With a backlog cost the cakes are delivered late instead; the balance then carries the backlog, and it is cleared
+# by the end of the horizon (demand is never dropped).
+statement ok
+CREATE TABLE bk_late AS
+SELECT * FROM opt_lotsize_by('bk_holiday', 'bk_items', 'bk_usage', 'bk_capacity', backlog_cost := 2.0,
+                             algorithms := ['exact']);
+
+query TT
+SELECT DISTINCT status, guarantee FROM bk_late;
+----
+optimal	exact
+
+query I
+SELECT count(*) FROM (
+  SELECT *, coalesce(lag(inventory - backlog) OVER (PARTITION BY item ORDER BY period), 0) AS before FROM bk_late)
+WHERE inventory - backlog <> before + production - demand OR (period = 6 AND backlog <> 0);
+----
+0
+
+query I
+SELECT sum(backlog) > 0 FROM bk_late WHERE item = 'cake';
+----
+true
+
+# ══ 41b: a bicycle, built from a frame and two wheels ════════════════════════
+#
+# A bicycle (assembly line) needs 1 frame (frame shop) and 2 wheels (wheel shop), from the BOM in anofox-similarity's
+# shape. Lead time 0: the frame and wheels of a period's bicycles must be in stock that period. Only bicycles have
+# external demand, 10 a period for 4 periods; everything is made in batches of 10, and the wheel shop makes at most
+# 40 wheels a period -- the wheels of 20 bicycles.
+#
+# The optimum, by hand: a bicycle setup (100) saves more than holding 10 bicycles a period (40), but holding two
+# periods' worth for a third (+80) does not, so bicycles are built in two batches of 20, in periods 1 and 3 (setups
+# 200, holding 4 * (10 + 10) = 80). Each batch needs 40 wheels in its own period: the shop's whole capacity, so the
+# wheels cannot be made in one run -- two runs of 40, in periods 1 and 3, holding nothing (100). Frames are cheap to
+# hold (1 a unit-period) against a 60 setup: one run of 40 in period 1, holding 20 + 20 (100). Total 480. Merging
+# the bicycle batches into one run of 40 would need 80 wheels in one period; three or four bicycle runs cost at
+# least 100 more in setups than they save. The SQL below checks it independently: every bicycle plan in batches of
+# 10, each with the cheapest frame and wheel plans that supply it.
+
+statement ok
+CREATE TABLE bike_items AS SELECT * FROM (VALUES
+ ('bicycle', 4.0, 100.0, 10.0), ('frame', 1.0, 60.0, 10.0), ('wheel', 0.5, 50.0, 10.0))
+ t(item, holding_cost, setup_cost, lot_multiple);
+
+statement ok
+CREATE TABLE bike_bom AS SELECT * FROM (VALUES ('bicycle', 'frame', 1.0), ('bicycle', 'wheel', 2.0))
+ t(parent_material_id, child_material_id, quantity_per);
+
+statement ok
+CREATE TABLE bike_demand AS SELECT 'bicycle' AS item, p AS period, 10.0 AS qty FROM range(1, 5) r(p);
+
+statement ok
+CREATE TABLE bike_usage AS SELECT * FROM (VALUES ('bicycle', 'assembly', 1.0), ('frame', 'frame_shop', 1.0),
+ ('wheel', 'wheel_shop', 1.0)) t(item, resource, time_per_unit);
+
+statement ok
+CREATE TABLE bike_capacity AS
+SELECT r AS resource, p AS period, CASE WHEN r = 'wheel_shop' THEN 40.0 ELSE 100.0 END AS available
+FROM (VALUES ('assembly'), ('frame_shop'), ('wheel_shop')) s(r), range(1, 5) q(p);
+
+# The independent check: plans as 4-vectors in tens.
+statement ok
+CREATE TABLE bike_v4 AS SELECT a * 10.0 AS x1, b * 10.0 AS x2, c * 10.0 AS x3, d * 10.0 AS x4
+FROM range(9) a(a), range(9) b(b), range(9) c(c), range(9) d(d);
+
+statement ok
+CREATE MACRO bike_cost(k, h, x1, x2, x3, x4, r1, r2, r3, r4) AS
+k * ((x1 > 0)::INT + (x2 > 0)::INT + (x3 > 0)::INT + (x4 > 0)::INT)
+  + h * ((x1 - r1) + (x1 + x2 - r1 - r2) + (x1 + x2 + x3 - r1 - r2 - r3) + (x1 + x2 + x3 + x4 - r1 - r2 - r3 - r4));
+
+statement ok
+CREATE MACRO bike_covers(x1, x2, x3, x4, r1, r2, r3, r4, cap) AS
+x1 >= r1 AND x1 + x2 >= r1 + r2 AND x1 + x2 + x3 >= r1 + r2 + r3 AND x1 + x2 + x3 + x4 = r1 + r2 + r3 + r4
+AND greatest(x1, x2, x3, x4) <= cap;
+
+query I
+WITH b AS (SELECT *, bike_cost(100, 4, x1, x2, x3, x4, 10, 10, 10, 10) AS cost FROM bike_v4
+           WHERE bike_covers(x1, x2, x3, x4, 10, 10, 10, 10, 100)),
+child AS (SELECT b.x1, b.x2, b.x3, b.x4,
+            min(bike_cost(60, 1, f.x1, f.x2, f.x3, f.x4, b.x1, b.x2, b.x3, b.x4))
+              FILTER (WHERE bike_covers(f.x1, f.x2, f.x3, f.x4, b.x1, b.x2, b.x3, b.x4, 100)) AS frames,
+            min(bike_cost(50, 0.5, f.x1, f.x2, f.x3, f.x4, 2 * b.x1, 2 * b.x2, 2 * b.x3, 2 * b.x4))
+              FILTER (WHERE bike_covers(f.x1, f.x2, f.x3, f.x4, 2 * b.x1, 2 * b.x2, 2 * b.x3, 2 * b.x4, 40)) AS wheels
+          FROM b, bike_v4 f GROUP BY ALL)
+SELECT min(b.cost + frames + wheels) FROM b JOIN child USING (x1, x2, x3, x4);
+----
+480.0
+
+statement ok
+CREATE TABLE bike_plan AS
+SELECT * FROM opt_lotsize_by('bike_demand', 'bike_items', 'bike_usage', 'bike_capacity', bom_data := 'bike_bom',
+                             algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of']);
+
+query TT
+SELECT model_id, sum(production) FILTER (WHERE item = 'bicycle') AS bicycles
+FROM bike_plan WHERE model_id IN ('exact', 'best_of') GROUP BY model_id ORDER BY model_id;
+----
+best_of	40.0
+exact	40.0
+
+query TTTT
+SELECT item, list(production ORDER BY period), list(dependent_demand ORDER BY period), list(inventory ORDER BY period)
+FROM bike_plan WHERE model_id = 'exact' GROUP BY item ORDER BY item;
+----
+bicycle	[20.0, 0.0, 20.0, 0.0]	[0.0, 0.0, 0.0, 0.0]	[10.0, 0.0, 10.0, 0.0]
+frame	[40.0, 0.0, 0.0, 0.0]	[20.0, 0.0, 20.0, 0.0]	[20.0, 20.0, 0.0, 0.0]
+wheel	[40.0, 0.0, 40.0, 0.0]	[40.0, 0.0, 40.0, 0.0]	[0.0, 0.0, 0.0, 0.0]
+
+query TTT
+SELECT model_id, value, value = 480.0 FROM opt_lotsize_objectives_by('bike_demand', 'bike_items', 'bike_usage',
+    'bike_capacity', bom_data := 'bike_bom', algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of'])
+WHERE metric = 'total_cost' ORDER BY model_id;
+----
+best_of	480.0	true
+exact	480.0	true
+lot_for_lot	840.0	false
+silver_meal_capacitated	500.0	false
+
+# Dependent demand is inside the model for every member: a child's draw is quantity_per x its parent's production
+# in the same period, the child's balance carries it, and no child is ever short of it.
+query I
+SELECT count(*) FROM bike_plan c JOIN bike_plan b ON b.model_id = c.model_id AND b.period = c.period AND b.item = 'bicycle'
+JOIN bike_bom m ON m.parent_material_id = 'bicycle' AND m.child_material_id = c.item
+WHERE c.dependent_demand <> m.quantity_per * b.production;
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT *, coalesce(lag(inventory) OVER (PARTITION BY model_id, item ORDER BY period), 0) AS before FROM bike_plan)
+WHERE inventory <> before + production - demand - dependent_demand OR inventory < 0 OR status NOT IN ('optimal', 'feasible');
+----
+0
+
+# Capacity per resource and period, ordered sum in doubles.
+query I
+SELECT count(*) FROM (
+  SELECT p.model_id, p.period, u.resource,
+         list_sum(list(u.time_per_unit * p.production ORDER BY p.item)) AS load, any_value(c.available) AS available
+  FROM bike_plan p JOIN bike_usage u USING (item) JOIN bike_capacity c ON c.resource = u.resource AND c.period = p.period
+  GROUP BY ALL) WHERE load > available;
+----
+0
+
+# A cyclic BOM is an error: a wheel that needs a bicycle has no production order.
+statement error
+SELECT * FROM opt_lotsize_by('bike_demand', 'bike_items', 'bike_usage', 'bike_capacity',
+    bom_data := '(FROM bike_bom UNION ALL SELECT ''wheel'', ''bicycle'', 1.0)', algorithms := ['exact']);
+----
+bom has a cycle
+
+# ══ 41c: two-stage stochastic lot sizing by sample average (SAA) ══════════════
+#
+# Two items share a line of 60 units a period for 4 periods, in batches of 10. Demand is uncertain: five equally
+# likely scenarios, each with the same total per item (80) but different timing. Production and setups are decided
+# now, before the scenario is known (first stage); inventory and backlog follow per scenario (recourse). Late
+# delivery costs 5 (A) and 4 (B) per unit and period, and every scenario's demand is met by period 4. The
+# objective is setups plus the MEAN recourse cost over the five scenarios: the plan is optimal for this sample of
+# scenarios, not for the distribution they were drawn from.
+
+statement ok
+CREATE TABLE saa_demand AS
+SELECT item, period, scenario, qty FROM (VALUES
+  ('A', 1, [20.0, 30.0, 10.0, 20.0]), ('A', 2, [40.0, 10.0, 10.0, 20.0]), ('A', 3, [10.0, 30.0, 30.0, 10.0]),
+  ('A', 4, [20.0, 20.0, 0.0, 40.0]), ('A', 5, [10.0, 10.0, 50.0, 10.0]),
+  ('B', 1, [30.0, 10.0, 20.0, 20.0]), ('B', 2, [10.0, 30.0, 20.0, 20.0]), ('B', 3, [20.0, 20.0, 30.0, 10.0]),
+  ('B', 4, [30.0, 20.0, 10.0, 20.0]), ('B', 5, [10.0, 20.0, 20.0, 30.0])) v(item, scenario, d),
+LATERAL (SELECT generate_subscripts(d, 1) AS period, unnest(d) AS qty);
+
+statement ok
+CREATE TABLE saa_items AS SELECT * FROM (VALUES ('A', 1.0, 50.0, 10.0, 5.0), ('B', 2.0, 50.0, 10.0, 4.0))
+  t(item, holding_cost, setup_cost, lot_multiple, backlog_cost);
+
+statement ok
+CREATE TABLE saa_usage AS SELECT * FROM (VALUES ('A', 'line', 1.0), ('B', 'line', 1.0)) t(item, resource, time_per_unit);
+
+statement ok
+CREATE TABLE saa_capacity AS SELECT 'line' AS resource, range::INTEGER AS period, 60.0 AS available FROM range(1, 5);
+
+# ── the optimum, independently: every first-stage plan ───────────────────────
+# A plan for one item is a lot of 0..60 (whole batches of 10) in each of the 4 periods: 7^4 = 2401 plans. Given a
+# plan, each scenario's recourse is fixed -- the net position after period t is the cumulative production minus
+# the cumulative demand; a positive one is held, a negative one is late -- and the plan is allowed when every
+# scenario ends with the net >= 0. A pair of plans (one per item) is allowed when both fit the line in every
+# period. The cheapest allowed pair over all 2401 x 2401 is the SAA optimum.
+
+statement ok
+CREATE TABLE saa_lists AS SELECT item, scenario, list(qty ORDER BY period) AS d FROM saa_demand GROUP BY ALL;
+
+statement ok
+CREATE TABLE saa_item_plans AS
+WITH lot AS (SELECT range::DOUBLE AS q FROM range(0, 70, 10)),
+plan AS (SELECT a.q AS x1, b.q AS x2, c.q AS x3, e.q AS x4 FROM lot a, lot b, lot c, lot e),
+net AS (
+  SELECT l.item, l.scenario, p.*,
+         x1 - d[1] AS n1, x1 + x2 - d[1] - d[2] AS n2, x1 + x2 + x3 - d[1] - d[2] - d[3] AS n3,
+         x1 + x2 + x3 + x4 - d[1] - d[2] - d[3] - d[4] AS n4
+  FROM saa_lists l, plan p)
+SELECT n.item, x1, x2, x3, x4,
+       any_value(i.setup_cost) * ((x1 > 0)::INT + (x2 > 0)::INT + (x3 > 0)::INT + (x4 > 0)::INT)
+       + avg(i.holding_cost * (greatest(n1, 0) + greatest(n2, 0) + greatest(n3, 0) + greatest(n4, 0))
+             + i.backlog_cost * (greatest(-n1, 0) + greatest(-n2, 0) + greatest(-n3, 0) + greatest(-n4, 0))) AS cost
+FROM net n JOIN saa_items i USING (item)
+GROUP BY n.item, x1, x2, x3, x4
+HAVING bool_and(n4 >= 0);
+
+statement ok
+CREATE TABLE saa_pairs AS
+SELECT a.cost + b.cost AS cost, [a.x1, a.x2, a.x3, a.x4] AS plan_a, [b.x1, b.x2, b.x3, b.x4] AS plan_b
+FROM saa_item_plans a JOIN saa_item_plans b
+  ON a.item = 'A' AND b.item = 'B' AND a.x1 + b.x1 <= 60 AND a.x2 + b.x2 <= 60 AND a.x3 + b.x3 <= 60
+ AND a.x4 + b.x4 <= 60;
+
+# 376, and unique (the next pair costs 382): A in periods 1-2, B in 1 and 3, the line full in periods 1 and 2.
+query TTT
+SELECT cost, plan_a, plan_b FROM saa_pairs ORDER BY cost LIMIT 2;
+----
+376.0	[20.0, 60.0, 0.0, 0.0]	[40.0, 0.0, 40.0, 0.0]
+382.0	[30.0, 50.0, 0.0, 0.0]	[30.0, 0.0, 50.0, 0.0]
+
+# ── every member, through the producer ───────────────────────────────────────
+
+statement ok
+CREATE TABLE saa_plan AS SELECT * FROM opt_lotsize_by('saa_demand', 'saa_items', 'saa_usage', 'saa_capacity',
+    scenario_col := 'scenario', algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of']);
+
+# exact and best_of reach the enumerated optimum and say it is proven (for this sample).
+query TTT
+SELECT model_id, value, value = 376.0 FROM opt_lotsize_objectives_by('saa_demand', 'saa_items', 'saa_usage',
+    'saa_capacity', scenario_col := 'scenario',
+    algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of'])
+WHERE metric = 'total_cost' AND model_id IN ('exact', 'best_of') ORDER BY model_id;
+----
+best_of	376.0	true
+exact	376.0	true
+
+query TT
+SELECT item, list(production ORDER BY period) FROM (SELECT DISTINCT item, period, production FROM saa_plan
+WHERE model_id = 'exact') GROUP BY item ORDER BY item;
+----
+A	[20.0, 60.0, 0.0, 0.0]
+B	[40.0, 0.0, 40.0, 0.0]
+
+# The heuristics plan to the largest cumulative demand of any scenario (late only where the line forces it), and
+# set up more often (8 and 6 setups against 4): 504 and 444, against 376.
+query TTT
+SELECT model_id, value, value > 376.0 FROM opt_lotsize_objectives_by('saa_demand', 'saa_items', 'saa_usage',
+    'saa_capacity', scenario_col := 'scenario', algorithms := ['lot_for_lot', 'silver_meal_capacitated'])
+WHERE metric = 'total_cost' ORDER BY model_id;
+----
+lot_for_lot	504.0	true
+silver_meal_capacitated	444.0	true
+
+# ── every plan is feasible, in every scenario ────────────────────────────────
+# Production and setup are first-stage: one value per item and period, whatever the scenario.
+query I
+SELECT count(*) FROM (SELECT model_id, item, period FROM saa_plan GROUP BY ALL
+  HAVING count(DISTINCT production) > 1 OR count(DISTINCT setup) > 1 OR count(*) <> 5);
+----
+0
+
+# Per scenario, the balance holds with the backlog: net = inventory - backlog accumulates production - demand,
+# and the last period's backlog is 0.
+query I
+SELECT count(*) FROM (
+  SELECT *, sum(production - demand) OVER (PARTITION BY model_id, item, scenario ORDER BY period) AS net FROM saa_plan)
+WHERE inventory - backlog <> net OR inventory < 0 OR backlog < 0 OR (period = 4 AND backlog <> 0)
+   OR status NOT IN ('optimal', 'feasible');
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT model_id, period, list_sum(list(production ORDER BY item)) AS load
+  FROM (SELECT DISTINCT model_id, item, period, production FROM saa_plan) GROUP BY ALL) WHERE load > 60.0;
+----
+0
+
+# ── the mean-demand plan costs more ──────────────────────────────────────────
+# Planning for the mean scenario (20 a period for both items) gives a plan that looks cheaper (330) but costs 390
+# in expectation over the same five scenarios: 14 more than the SAA plan, which hedges the timing.
+
+statement ok
+CREATE TABLE saa_mean_demand AS SELECT item, period, avg(qty) AS qty FROM saa_demand GROUP BY ALL;
+
+statement ok
+CREATE TABLE saa_mean_plan AS SELECT item, period, production, setup FROM opt_lotsize_by('saa_mean_demand',
+    'saa_items', 'saa_usage', 'saa_capacity', algorithms := ['exact']);
+
+query T
+SELECT value FROM opt_lotsize_objectives_by('saa_mean_demand', 'saa_items', 'saa_usage', 'saa_capacity',
+    algorithms := ['exact']) WHERE metric = 'total_cost';
+----
+330.0
+
+# The mean plan's recourse in each of the five scenarios, as the family defines it: the net position accumulates
+# production - demand; a positive one is held, a negative one is late.
+statement ok
+CREATE TABLE saa_mean_recourse AS
+SELECT item, scenario, sum(CASE WHEN net > 0 THEN holding_cost * net ELSE -backlog_cost * net END) AS cost,
+       bool_and(period < 4 OR net >= 0) AS met
+FROM (SELECT d.item, d.scenario, d.period,
+             sum(m.production - d.qty) OVER (PARTITION BY d.item, d.scenario ORDER BY d.period) AS net
+      FROM saa_demand d JOIN saa_mean_plan m USING (item, period))
+JOIN saa_items USING (item) GROUP BY ALL;
+
+query TTT
+SELECT sum(cost), sum(cost) > 376.0, bool_and(met) FROM (
+  SELECT i.setup_cost * (SELECT count(*) FROM saa_mean_plan m WHERE m.item = i.item AND m.setup)
+         + avg(r.cost) AS cost, bool_and(r.met) AS met
+  FROM saa_items i JOIN saa_mean_recourse r USING (item) GROUP BY i.item, i.setup_cost);
+----
+390.0	true	true

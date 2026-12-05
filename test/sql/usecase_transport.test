@@ -1,0 +1,306 @@
+# name: test/sql/usecase_transport.test
+# description: force-majeure brake allocation — 3 plants, 6 OEM customers, supply at 80% of demand
+# group: [anofox_optimize]
+
+require anofox_optimize
+
+# A fire at a supplier cuts front-brake output: the three plants can make 588
+# units this week against 735 ordered (80%). Each plant is close to two
+# customers and far from the rest, so a pro-rata split ("everyone gets 80%,
+# every plant ships to everyone") pays for a lot of long hauls.
+#
+# The optimum of each objective is proven HERE, in SQL, independently of the
+# extension's exact members:
+#   min_cost         MODI potentials on the returned basis (reduced costs >= 0)
+#   fair_share       max-min fill = 588 / 735 by construction (every lane exists)
+#   single_source    all 3^6 = 729 plant-per-customer assignments enumerated
+#   max_priority     serving customers in priority order is optimal on a complete
+#                    lane set (an exchange argument), computed in SQL
+# The instance is primal non-degenerate (no subset of supplies plus the shortage
+# sums to a subset of demands), so the basis has exactly 3 + 1 + 6 - 1 = 9
+# positive cells and the duals are unique: +1 unit of supply moves the cost by
+# exactly the shadow price.
+
+statement ok
+CREATE TABLE plants AS SELECT plant, i, supply::DOUBLE AS supply FROM (VALUES
+  ('Brno',  1, 151.0),
+  ('Lyon',  2, 208.0),
+  ('Porto', 3, 229.0)) t(plant, i, supply);
+
+statement ok
+CREATE TABLE customers AS SELECT customer, j, demand::DOUBLE AS demand, priority::DOUBLE AS priority FROM (VALUES
+  ('Axle-OEM',   1, 125.0, 2.0),
+  ('Bolt-Moto',  2, 113.0, 1.0),
+  ('Crank-Auto', 3, 158.0, 3.0),
+  ('Disc-Truck', 4, 114.0, 5.0),
+  ('Ebike-Co',   5, 100.0, 1.0),
+  ('Fleet-Bus',  6, 125.0, 4.0)) t(customer, j, demand, priority);
+
+# Freight per brake set, plant x customer.
+statement ok
+CREATE TABLE freight AS SELECT i, j, cost::DOUBLE AS cost FROM (VALUES
+  (1, 1, 11.0), (1, 2, 14.0), (1, 3, 21.0), (1, 4, 21.0), (1, 5, 32.0), (1, 6, 35.0),
+  (2, 1, 13.0), (2, 2, 10.0), (2, 3,  4.0), (2, 4,  5.0), (2, 5, 15.0), (2, 6, 19.0),
+  (3, 1, 30.0), (3, 2, 27.0), (3, 3, 20.0), (3, 4, 19.0), (3, 5,  9.0), (3, 6,  5.0)) t(i, j, cost);
+
+statement ok
+CREATE TABLE inst AS SELECT
+  (SELECT list(supply ORDER BY i) FROM plants) AS s,
+  (SELECT list(demand ORDER BY j) FROM customers) AS d,
+  (SELECT list(priority ORDER BY j) FROM customers) AS pr,
+  (SELECT list(i::BIGINT ORDER BY i, j) FROM freight) AS ls,
+  (SELECT list(j::BIGINT ORDER BY i, j) FROM freight) AS lk,
+  (SELECT list(cost ORDER BY i, j) FROM freight) AS lc;
+
+# MODI certificate of a min-cost plan, computed only from its flows: balance the
+# shortage with a dummy plant 4 whose "lanes" carry the unmet demand at a
+# penalty of 1000 per unit (more than twice the dearest lane path, so the
+# penalised problem's optimum is the most-delivered, then cheapest plan). Solve
+# u_i + v_j = c_ij on the 9 positive cells by walking the spanning tree from
+# u_1 = 0, then every cell's reduced cost c_ij - u_i - v_j must be >= 0.
+statement ok
+CREATE MACRO modi(ls, lk, lc, fl, um) AS TABLE
+WITH RECURSIVE cells AS (
+  SELECT unnest(ls) AS i, unnest(lk) AS j, unnest(lc) AS c, unnest(fl) AS x
+  UNION ALL SELECT 4, j, 1000.0::DOUBLE, um[j] FROM range(1, 7) t(j)),
+basic AS (SELECT * FROM cells WHERE x > 1e-9),
+pot(kind, id, val) AS (
+  SELECT 's', 1::BIGINT, 0.0::DOUBLE
+  UNION
+  SELECT CASE WHEN p.kind = 's' THEN 'k' ELSE 's' END,
+         CASE WHEN p.kind = 's' THEN b.j ELSE b.i END,
+         b.c - p.val
+  FROM pot p JOIN basic b ON (p.kind = 's' AND b.i = p.id) OR (p.kind = 'k' AND b.j = p.id)),
+u AS (SELECT id AS i, val AS u FROM pot WHERE kind = 's'),
+v AS (SELECT id AS j, val AS v FROM pot WHERE kind = 'k')
+SELECT (SELECT count(*) FROM basic) AS n_basic,
+       (SELECT count(*) FROM u) AS n_u, (SELECT count(*) FROM v) AS n_v,
+       (SELECT min(c - u - v) FROM cells JOIN u USING (i) JOIN v USING (j)) AS min_reduced,
+       (SELECT list(u - (SELECT u FROM u WHERE i = 4) + 1000.0::DOUBLE ORDER BY i) FROM u WHERE i <= 3) AS price;
+
+statement ok
+CREATE TABLE r_min AS SELECT opt_transport_lp(s, d, pr, ls, lk, lc, 'min_cost', false) AS r FROM inst;
+
+# The min-cost plan is optimal: a spanning-tree basis, every reduced cost >= 0.
+query IIIII
+SELECT n_basic, n_u, n_v, min_reduced >= -1e-9, r.total_cost
+FROM r_min, inst, modi(inst.ls, inst.lk, inst.lc, r_min.r.flow, r_min.r.unmet);
+----
+9	4	6	true	4222.0
+
+query TTT
+SELECT r.status, r.guarantee, r.violated FROM r_min;
+----
+optimal	exact	NULL
+
+# All 588 units ship: the shortage is 147, left where it is cheapest to leave it.
+query II
+SELECT list_sum(r.flow), list_sum(r.unmet) FROM r_min;
+----
+588.0	147.0
+
+# Feasibility, with the ordered sum in doubles: what each plant ships is within
+# its supply, what each customer gets is within its demand, unmet is the rest.
+query I
+SELECT count(*) FROM r_min, inst, range(1, 4) t(i)
+WHERE list_sum([r.flow[k] FOR k IN range(1, 19) IF ls[k] = i]) > s[i];
+----
+0
+
+query I
+SELECT count(*) FROM r_min, inst, range(1, 7) t(j)
+WHERE list_sum([r.flow[k] FOR k IN range(1, 19) IF lk[k] = j]) > d[j]
+   OR abs(d[j] - list_sum([r.flow[k] FOR k IN range(1, 19) IF lk[k] = j]) - r.unmet[j]) > 1e-9
+   OR list_min(r.flow) < 0;
+----
+0
+
+# The shadow price of each plant is the MODI price u_i - u_dummy + penalty:
+# what one more brake set at that plant would add to the freight bill.
+query I
+SELECT count(*) FROM r_min, inst, modi(inst.ls, inst.lk, inst.lc, r_min.r.flow, r_min.r.unmet) m, range(1, 4) t(i)
+WHERE abs(r.shadow_price[i] - m.price[i]) > 1e-6;
+----
+0
+
+query I
+SELECT r.shadow_price FROM r_min;
+----
+[14.0, 5.0, 19.0]
+
+# ...and re-solving with one more unit at each plant moves the bill by exactly
+# that price; each re-solved plan is MODI-certified too.
+statement ok
+CREATE TABLE r_plus AS
+SELECT t.i, opt_transport_lp([s[x] + CASE WHEN x = t.i THEN 1.0 ELSE 0.0 END FOR x IN range(1, 4)],
+                             d, pr, ls, lk, lc, 'min_cost', false) AS r
+FROM inst, range(1, 4) t(i);
+
+query I
+SELECT count(*) FROM r_plus p, r_min b WHERE abs(p.r.total_cost - b.r.total_cost - b.r.shadow_price[p.i]) > 1e-6;
+----
+0
+
+query I
+SELECT count(*) FROM r_plus p, inst, modi(inst.ls, inst.lk, inst.lc, p.r.flow, p.r.unmet) m
+WHERE m.n_basic <> 9 OR m.n_u <> 4 OR m.n_v <> 6 OR m.min_reduced < -1e-9;
+----
+0
+
+# ── the weak baselines ──────────────────────────────────────────────────────
+
+# Pro-rata ("every customer gets 80%, every plant ships to everyone") costs far
+# more than the optimum: at least 10% more is the bar, it is in fact 2.3x.
+query II
+SELECT p.total_cost >= 1.1 * m.r.total_cost, round(p.total_cost / m.r.total_cost, 2)
+FROM (SELECT opt_transport_proportional(s, d, pr, ls, lk, lc, 'min_cost', false) AS p FROM inst), r_min m;
+----
+true	2.32
+
+# ...but it IS fair: everyone at 80%.
+query I
+SELECT abs(opt_transport_proportional(s, d, pr, ls, lk, lc, 'min_cost', false).min_fill - 588.0 / 735.0) < 1e-9 FROM inst;
+----
+true
+
+# priority_fill serves the highest-priority customer first from its cheapest
+# plant: it ships everything, but dearer than the optimum, and it starves the
+# last customers.
+query III
+SELECT g.total_cost > m.r.total_cost, list_sum(g.flow), g.min_fill < 0.8
+FROM (SELECT opt_transport_priority_fill(s, d, pr, ls, lk, lc, 'min_cost', false) AS g FROM inst), r_min m;
+----
+true	588.0	true
+
+# ── fair_share: max-min fill = 588 / 735 by construction ─────────────────────
+
+statement ok
+CREATE TABLE r_fair AS SELECT opt_transport_lp(s, d, pr, ls, lk, lc, 'fair_share', false) AS r FROM inst;
+
+query III
+SELECT abs(r.min_fill - 588.0 / 735.0) < 1e-6, list_max(r.fill_rate) - list_min(r.fill_rate) < 1e-6, r.guarantee FROM r_fair;
+----
+true	true	exact
+
+# Fairness costs freight, but fair_share picks the cheapest fair plan: never
+# dearer than pro-rata, which is fair too, and never cheaper than min_cost.
+query II
+SELECT f.r.total_cost >= m.r.total_cost - 1e-6,
+       f.r.total_cost <= opt_transport_proportional(s, d, pr, ls, lk, lc, 'fair_share', false).total_cost + 1e-6
+FROM r_fair f, r_min m, inst;
+----
+true	true
+
+# priority_fill is far from fair.
+query I
+SELECT opt_transport_priority_fill(s, d, pr, ls, lk, lc, 'fair_share', false).min_fill < 0.5 FROM inst;
+----
+true
+
+# ── max_priority_fill: customers in priority order ───────────────────────────
+
+# On a complete lane set the most priority-weighted delivery serves customers
+# in descending priority (ties share the remainder at equal value).
+query I
+WITH ord AS (SELECT j, demand, priority,
+                    coalesce(sum(demand) OVER (ORDER BY priority DESC, j ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS before
+             FROM customers),
+     best AS (SELECT sum(priority * greatest(0, least(demand, 588.0 - before))) AS v FROM ord),
+     got AS (SELECT opt_transport_lp(s, d, pr, ls, lk, lc, 'max_priority_fill', false) AS r FROM inst)
+SELECT abs(list_sum([pr[j] * (d[j] - r.unmet[j]) FOR j IN range(1, 7)]) - v) < 1e-6 FROM got, best, inst;
+----
+true
+
+# ── single_source: every customer from one plant, all 3^6 = 729 enumerated ───
+
+# For a fixed assignment, a plant delivers min(supply, assigned demand) and
+# fills its cheapest customers first; the optimum delivers most, then cheapest.
+statement ok
+CREATE TABLE ss_best AS
+WITH a AS (SELECT row_number() OVER () AS aid, [a1, a2, a3, a4, a5, a6] AS asg
+           FROM range(1, 4) t1(a1), range(1, 4) t2(a2), range(1, 4) t3(a3),
+                range(1, 4) t4(a4), range(1, 4) t5(a5), range(1, 4) t6(a6)),
+     c AS (SELECT a.aid, j.j, a.asg[j.j] AS i FROM a, range(1, 7) j(j)),
+     x AS (SELECT c.aid, c.i, c.j, cu.demand, f.cost, p.supply,
+                  coalesce(sum(cu.demand) OVER (PARTITION BY c.aid, c.i ORDER BY f.cost, c.j
+                                                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS before
+           FROM c JOIN customers cu ON cu.j = c.j JOIN freight f ON f.i = c.i AND f.j = c.j JOIN plants p ON p.i = c.i),
+     q AS (SELECT aid, greatest(0, least(demand, supply - before)) AS q, cost FROM x)
+SELECT sum(q) AS delivered, sum(q * cost) AS cost FROM q GROUP BY aid ORDER BY delivered DESC, cost LIMIT 1;
+
+query II
+SELECT delivered, cost FROM ss_best;
+----
+588.0	5722.0
+
+statement ok
+CREATE TABLE r_ss AS SELECT opt_transport_mip(s, d, pr, ls, lk, lc, 'min_cost', true) AS r FROM inst;
+
+query IIII
+SELECT abs(r.total_cost - b.cost) < 1e-6, abs(list_sum(r.flow) - b.delivered) < 1e-6, r.guarantee, r.status
+FROM r_ss, ss_best b;
+----
+true	true	exact	optimal
+
+# Every customer really is served by at most one plant.
+query I
+SELECT count(*) FROM r_ss, inst, range(1, 7) t(j)
+WHERE len([k FOR k IN range(1, 19) IF lk[k] = j AND r.flow[k] > 0]) > 1;
+----
+0
+
+# Single-sourcing costs 1,500 more than splitting deliveries.
+query I
+SELECT r_ss.r.total_cost - r_min.r.total_cost FROM r_ss, r_min;
+----
+1500.0
+
+# lp cannot single-source: it refuses, with the reason, and returns no plan.
+query IIII
+SELECT r.guarantee, starts_with(r.status, 'refused'), r.flow IS NULL AND r.total_cost IS NULL AND r.bound IS NULL,
+       contains(r.status, 'transport_mip')
+FROM (SELECT opt_transport_lp(s, d, pr, ls, lk, lc, 'min_cost', true) AS r FROM inst);
+----
+refused	true	true	true
+
+# best_of single-sources through the MIP.
+query II
+SELECT b.total_cost = r_ss.r.total_cost, b.guarantee
+FROM (SELECT opt_transport_best_of(s, d, pr, ls, lk, lc, 'min_cost', true) AS b FROM inst), r_ss;
+----
+true	exact
+
+# The baselines honour single_source too.
+query I
+SELECT count(*) FROM inst, (SELECT unnest([opt_transport_proportional(s, d, pr, ls, lk, lc, 'min_cost', true),
+                                           opt_transport_priority_fill(s, d, pr, ls, lk, lc, 'min_cost', true)]) AS r FROM inst) g,
+     range(1, 7) t(j)
+WHERE len([k FOR k IN range(1, 19) IF lk[k] = j AND r.flow[k] > 0]) > 1;
+----
+0
+
+# ── the same decision through the producer ───────────────────────────────────
+
+statement ok
+CREATE TABLE supply_t AS SELECT plant AS source, supply AS qty FROM plants;
+
+statement ok
+CREATE TABLE demand_t AS SELECT customer AS sink, demand AS qty, priority FROM customers;
+
+statement ok
+CREATE TABLE lanes_t AS SELECT p.plant AS source, c.customer AS sink, f.cost AS unit_cost
+FROM freight f JOIN plants p USING (i) JOIN customers c USING (j);
+
+query III
+SELECT model_id, round(sum(cost), 2), round(sum(flow), 6) FROM opt_transport_by('supply_t', 'demand_t', 'lanes_t',
+  algorithms := ['proportional', 'lp']) GROUP BY ALL ORDER BY 1;
+----
+lp	4222.0	588.0
+proportional	9807.09	588.0
+
+query II
+SELECT model_id, value FROM opt_transport_objectives_by('supply_t', 'demand_t', 'lanes_t',
+  single_source := true, algorithms := ['mip', 'best_of']) WHERE metric = 'total_cost' ORDER BY 1;
+----
+best_of	5722.0
+mip	5722.0

@@ -81,4 +81,4 @@ query TTTT
 SELECT typeof(opt_pack_next_fit([1.0], 2.0)), typeof(opt_wave_as_given([1.0], [1.0], 2.0)),
        typeof(opt_sequence_as_given([0.0], 1)), typeof(opt_schedule_edd([1.0], [1.0], [1.0], [0.0, 0.0, 0.0, 0.0], 1));
 ----
-STRUCT(bins_used BIGINT, "assignment" BIGINT[])	STRUCT(wave BIGINT[], avg_weighted_wave DOUBLE)	STRUCT("order" BIGINT[], total_setup DOUBLE)	STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE)
+STRUCT(bins_used BIGINT, "assignment" BIGINT[], guarantee VARCHAR, bound DOUBLE, gap DOUBLE)	STRUCT(wave BIGINT[], avg_weighted_wave DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)	STRUCT("order" BIGINT[], total_setup DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)	STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)

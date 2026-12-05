@@ -5,7 +5,9 @@ anofox-visualization plots any table that follows the anofox integration
 contract (anofox-visualization docs/plans/integration-contract.md): its
 `anofox_plot(tbl)` picks the chart from the columns, and producers advertise
 themselves with `duckdb_functions()` tags
-`{'anofox.contract': '1', 'anofox.output': '<schema>'}`. This script is the
+`{'anofox.contract': '2', 'anofox.output': '<schema>'}` (contract 2 adds the
+certificate columns guarantee, bound, gap before row_order; the shared
+`anofox_contract_version()` still returns '1'). This script is the
 definition of done for optimize's producers (docs/ANOFOX_CONTRACT_PLAN.md). It
 loads the optimize artifact that was just built next to a released
 anofox_visualization in a stock DuckDB CLI and checks, each in a fresh process:
@@ -13,8 +15,9 @@ anofox_visualization in a stock DuckDB CLI and checks, each in a fresh process:
   1. both extensions load in either order, and `anofox_contract_version()`
      (registered by whichever loads first) exists once and returns '1';
   2. discovery: the tagged optimize producers are exactly EXPECTED_PRODUCERS (the
-     long forms produce assignment, schedule, selection, sequence or weights,
-     the objectives summary),
+     long forms produce assignment, schedule, selection, sequence, weights,
+     choice, flow or plan, the objectives summary; choice, flow and plan are
+     only discovered until anofox-visualization has plots for them),
      and the visualization has the plot macro for each one's schema;
   3. every producer's output renders: `anofox_plot(t)` is an SVG with no
      render warning, and it is the same SVG as the schema's own macro, so the
@@ -62,10 +65,18 @@ EXPECTED_PRODUCERS = {
                          ("knapsack_by", "selection"), ("knapsack_objectives_by", "summary"),
                          ("sequence_by", "sequence"), ("sequence_objectives_by", "summary"),
                          ("assortment_by", "selection"), ("assortment_objectives_by", "summary"),
-                         ("assortment_recapture_by", "selection"), ("assortment_recapture_objectives_by", "summary"),
-                         ("portfolio_by", "weights"), ("portfolio_objectives_by", "summary"))
+                         ("portfolio_by", "weights"), ("portfolio_objectives_by", "summary"),
+                         ("knapsack_md_by", "selection"), ("knapsack_md_objectives_by", "summary"),
+                         ("pack_vector_by", "assignment"), ("pack_vector_objectives_by", "summary"),
+                         ("mckp_by", "choice"), ("mckp_objectives_by", "summary"),
+                         ("transport_by", "flow"), ("transport_objectives_by", "summary"),
+                         ("lotsize_by", "plan"), ("lotsize_objectives_by", "summary"))
     for prefix in ("opt_", "anofox_optimize_")
 }
+
+# Schemas anofox-visualization has no plot for yet (follow-up issue there): their
+# producers are checked for discovery, not rendered.
+PENDING_SCHEMAS = {"choice", "flow", "plan"}
 
 SCHEMA_MACRO = {"assignment": "anofox_plot_assignment", "schedule": "anofox_plot_schedule",
                 "summary": "anofox_plot_summary", "selection": "anofox_plot_selection",
@@ -102,17 +113,18 @@ KNAPSACK = ("'products', 'sku', 'margin', 'kg', 25.0, group_col := 'shop', "
 SEQUENCE = ("'products', 'sku', '(SELECT from_id, to_id, dist AS value FROM pairs)', group_col := 'shop', "
             "algorithms := ['as_given', 'nearest_neighbour', 'two_opt']")
 ASSORTMENT = ("'products', 'sku', 'margin', 'demand', '(SELECT from_id, to_id, frac AS value FROM pairs "
-              "WHERE from_id <> to_id)', 3, group_col := 'shop', algorithms := ['top_margin', 'local_search']")
+              "WHERE from_id <> to_id)', 3, demand_on_delist := 'cannibalize', group_col := 'shop', "
+              "algorithms := ['top_margin', 'local_search']")
 PORTFOLIO = ("'products', 'sku', 'ret', '(SELECT from_id, to_id, cov AS value FROM pairs)', 3, 0.5, "
              "group_col := 'shop', algorithms := ['top_return', 'greedy_sharpe']")
 ARGS = {"pack": PACK, "wave": WAVE, "schedule": SCHEDULE, "knapsack": KNAPSACK, "sequence": SEQUENCE,
-        "assortment": ASSORTMENT, "assortment_recapture": ASSORTMENT, "portfolio": PORTFOLIO}
+        "assortment": ASSORTMENT, "portfolio": PORTFOLIO}
 CALLS = {f"opt_{f}{kind}": f"opt_{f}{kind}({args})" for f, args in ARGS.items() for kind in ("_by", "_objectives_by")}
 # The column a producer's plots are split by (one plot per value), or None for one plot.
 PLOT_PER = {"opt_pack_by": "site", "opt_wave_by": "site", "opt_pack_objectives_by": "site",
             "opt_wave_objectives_by": "site", "opt_schedule_objectives_by": "line",
             **{f"opt_{f}{kind}": "shop"
-               for f in ("knapsack", "sequence", "assortment", "assortment_recapture", "portfolio")
+               for f in ("knapsack", "sequence", "assortment", "portfolio")
                for kind in ("_by", "_objectives_by")}}
 
 # Both renders get the same size: anofox_plot and the schema macros have different default sizes.
@@ -187,7 +199,7 @@ class Pickup:
     def discovery(self) -> None:
         print("[2] discovery through duckdb_functions() tags")
         ok, out, rows = self.run("SELECT function_name AS f, tags['anofox.output'] AS s FROM duckdb_functions() "
-                                 "WHERE tags['anofox.contract'] = '1' AND (function_name LIKE 'opt\\_%' ESCAPE '\\' "
+                                 "WHERE tags['anofox.contract'] = '2' AND (function_name LIKE 'opt\\_%' ESCAPE '\\' "
                                  "OR function_name LIKE 'anofox\\_optimize\\_%' ESCAPE '\\');")
         found = {r["f"]: r["s"] for r in rows}
         self.check("tagged optimize producers are exactly the expected ones", ok and found == EXPECTED_PRODUCERS,
@@ -196,7 +208,7 @@ class Pickup:
                                  "FROM duckdb_functions() WHERE function_name LIKE 'anofox\\_plot%' ESCAPE '\\';")
         macros = {r["f"]: r["c"] for r in rows}
         consumes = macros.get("anofox_plot") or ""
-        for schema in sorted(set(EXPECTED_PRODUCERS.values())):
+        for schema in sorted(set(EXPECTED_PRODUCERS.values()) - PENDING_SCHEMAS):
             self.check(f"the visualization has {SCHEMA_MACRO[schema]} for '{schema}'",
                        ok and SCHEMA_MACRO[schema] in macros, out[-300:])
             if consumes:  # the community (C++) build tags its consumers; the C-API build has no tags
@@ -224,8 +236,10 @@ class Pickup:
                 self.check(f"{label}: no render warnings", warn is None, warn.group(1) if warn else "")
                 self.check(f"{label}: auto-detected as '{schema}' (same SVG as {macro})", auto == r["specific"])
                 # A series counts as drawn when its name is a label or the tooltip of one of its marks
-                # ("<name>: x: y"): the visualization shortens long axis labels ("greedy_sha…").
-                missing = [m for m in r["models"] if f">{m}<" not in auto and f">{m}: " not in auto]
+                # ("<name>: x: y"): the visualization shortens long axis labels ("greedy_sha…"). With
+                # contract 2 a facet title carries the certificate first ("exact · bin_completion").
+                missing = [m for m in r["models"]
+                           if f">{m}<" not in auto and f">{m}: " not in auto and f" · {m}<" not in auto]
                 self.check(f"{label}: every algorithm drawn ({', '.join(r['models'])})",
                            len(r["models"]) >= 2 and not missing, f"missing: {missing}")
                 data = json.loads(r["rows"]) if isinstance(r["rows"], str) else r["rows"]

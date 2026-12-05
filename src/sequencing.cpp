@@ -5,6 +5,7 @@
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "duckdb/parser/parsed_data/create_scalar_function_info.hpp"
 
+#include "certificate_row.hpp"
 #include "register_alias.hpp"
 #include "duckdb_compat/list_vector.hpp"
 #include "duckdb_compat/struct_vector.hpp"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <vector>
 
@@ -110,13 +112,39 @@ Sequence BestOfSequence(const vector<double> &m, idx_t n) {
 	return best;
 }
 
+//! A lower bound on total setup. An open path over n jobs has n - 1
+//! transitions: every job but the first is entered once, every job but the
+//! last is left once. So the total is at least the sum of each job's cheapest
+//! INCOMING setup without the largest of those (the first job's, at best),
+//! and likewise for the cheapest OUTGOING setups; the bound is the larger.
+double SetupLowerBound(const vector<double> &m, idx_t n) {
+	if (n < 2) {
+		return 0;
+	}
+	auto bound = [&](bool incoming) {
+		double total = 0, largest = -std::numeric_limits<double>::infinity();
+		for (idx_t j = 0; j < n; j++) {
+			double cheapest = std::numeric_limits<double>::infinity();
+			for (idx_t i = 0; i < n; i++) {
+				if (i != j) {
+					cheapest = std::min(cheapest, incoming ? m[i * n + j] : m[j * n + i]);
+				}
+			}
+			total += cheapest;
+			largest = std::max(largest, cheapest);
+		}
+		return total - largest;
+	};
+	return std::max(bound(true), bound(false));
+}
+
 } // namespace
 
 static void AddSequencingFunction(ExtensionLoader &loader, const string &name,
                                   Sequence (*fn)(const vector<double> &, idx_t),
                                   const string &description, const string &example, const string &alias_of) {
-	auto return_type = LogicalType::STRUCT({{"order", LogicalType::LIST(LogicalType::BIGINT)},
-	                                        {"total_setup", LogicalType::DOUBLE}});
+	auto return_type = StructWithCertificate(
+	    {{"order", LogicalType::LIST(LogicalType::BIGINT)}, {"total_setup", LogicalType::DOUBLE}});
 
 	ScalarFunction function(
 	    duckdb_compat::FunctionName(name), {LogicalType::LIST(LogicalType::DOUBLE), LogicalType::BIGINT}, return_type,
@@ -203,6 +231,7 @@ static void AddSequencingFunction(ExtensionLoader &loader, const string &name,
 				    order_child[order_offset + i] = static_cast<int64_t>(seq.order[i] + 1);
 			    }
 			    order_offset += seq.order.size();
+			    PutCertificate(entries, row, CertifyMinimum(seq.total_setup, SetupLowerBound(m, n)));
 		    }
 		    duckdb_compat::MutableValidity(ListVector::GetEntry(order_vec)).SetAllValid(order_offset);
 		    ListVector::SetListSize(order_vec, order_offset);
@@ -225,7 +254,12 @@ void RegisterSequencingFunctions(ExtensionLoader &loader) {
 	const string matrix_note =
 	    " `setup` is the n*n matrix flattened ROW-MAJOR: setup[i*n+j] is the cost of "
 	    "running job j immediately after job i. Returns a 1-based job order (items[order[i]] is the i-th job to run) and the "
-	    "total setup cost of that order.";
+	    "total setup cost of that order. The result ends with guarantee, bound and gap on total_setup: bound "
+	    "is a LOWER bound (every job but the first is entered once and every job but the last is left once, "
+	    "so the cheapest incoming setups, less the largest of them, or likewise the outgoing ones, whichever "
+	    "is larger), gap = (total_setup - bound) / max(total_setup, 1); guarantee is 'heuristic', or 'exact' "
+	    "when the order meets the bound. No member is exact: the bound ignores that the transitions must form "
+	    "one path, so it is often far below the optimum and a large gap need not mean a poor order.";
 	AddSequencingFamily(
 	    loader, "sequence_as_given", AsGiven,
 	    "Sequences jobs in the order given, changing nothing. The do-nothing baseline "

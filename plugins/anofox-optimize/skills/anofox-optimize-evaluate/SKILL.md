@@ -4,22 +4,23 @@ description: >
   Judging and comparing anofox_optimize results in DuckDB: the
   `*_objectives_by` table macros (`opt_pack_objectives_by`,
   `opt_schedule_objectives_by`, …) that score every algorithm per group as a
-  model comparison, feasibility checks (every item placed once, no bin over
-  capacity in item order, permutations, holding and position limits), bounds
-  computed in plain SQL, the exact members as ground truth
-  (`opt_schedule_exact` up to 14 jobs, `opt_knapsack_best_of` where its DP
-  runs) and the deliberately weak baselines (`opt_pack_next_fit`,
+  model comparison, the `guarantee`, `bound` and `gap` every result carries
+  (exact / feasible / heuristic / refused), feasibility checks (every item
+  placed once, no bin over capacity in item order, permutations, holding and
+  position limits), bounds computed in plain SQL, the exact members as ground
+  truth (`opt_schedule_exact` up to 14 jobs, `opt_knapsack_best_of` where its
+  DP runs) and the deliberately weak baselines (`opt_pack_next_fit`,
   `opt_schedule_edd`, `opt_sequence_as_given`, …). Use when asked whether an
-  optimization result is feasible or any good, which algorithm did best on
-  the user's data, how far a heuristic is from optimal, what optimizing saves
-  over today's policy, or how to write a test that could actually fail.
-version: 2026.11.23
+  optimization result is feasible or any good, which algorithm did best on the
+  user's data, how far a heuristic is from optimal, what optimizing saves over
+  today's policy, or how to write a test that could actually fail.
+version: 2026.12.05
 user-invocable: false
 ---
 
 # Anofox Optimize — Evaluate and Compare
 
-**Extension:** `anofox_optimize` v2026.11.23 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.05 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 An optimizer's output looks equally plausible whether it is optimal or badly
 wrong. This library's own scheduling local search once returned 168 on an
@@ -29,13 +30,20 @@ compare against the weak member.
 
 ## Critical gotchas
 
-1. **Only two members can prove optimality, within limits.** `schedule_exact`
-   refuses above 14 jobs (exponential). `knapsack_best_of` (and its alias
-   `knapsack_exact`) is exact only where its dynamic program ran: up to 50
-   million cells and `anofox_optimize_knapsack_max_memory` (default 512MB,
-   64MB in DuckDB-Wasm), with weights in multiples of 0.0001 whose sums are
-   exact in doubles. Past the limits it **silently** returns its best greedy
-   answer and nothing in the result says so. Everything else is heuristic.
+1. **Read the certificate first.** Every result ends with `guarantee`
+   (`'exact'` or `'heuristic'`), `bound` and `gap`; long forms carry them
+   before `row_order`, summaries as the metrics `bound`, `gap` and
+   `proven_optimal`. Only two members are built to prove optimality, within
+   limits: `schedule_exact` refuses above 14 jobs (exponential);
+   `knapsack_best_of` (and its alias `knapsack_exact`) is `'exact'` only where
+   its dynamic program ran on exact units: up to 50 million cells and
+   `anofox_optimize_knapsack_max_memory` (default 512MB, 64MB in
+   DuckDB-Wasm), with weights in multiples of 0.0001 and an answer that fit in
+   doubles unrepaired. Past the limits its greedy answer comes back
+   `'heuristic'` with the Dantzig bound. A heuristic that meets its family's
+   simple bound is `'exact'` too; otherwise the gap is an upper estimate, and
+   on hard instances mostly the bound's weakness. Assortment and portfolio
+   have no bound (NULL).
 2. **Objectives are the solver's own numbers**, not recomputed. For an
    independent check, recompute from the decision (examples below).
 3. **"Fits" is the item-order sum in doubles.** Check capacity with
@@ -48,11 +56,13 @@ compare against the weak member.
    or exhaustive enumeration outranks any heuristic; a "best known" value from
    another heuristic is not a bound. Scheduling's `best_of` is one too: it
    does not run `exact` and can lose to it (55 against 47 on a 5-job instance).
-6. **Compare assortment members within one family only.** `captured_margin`
-   from `assortment_*` and from `assortment_recapture_*` measure different
-   economics; recapture's numbers run higher on the same data, so a "which
-   scored best" across the two always picks recapture. Which family applies
-   is a business question (`anofox-optimize-formulate`), not a metric.
+6. **Compare assortment members under one `demand_on_delist` only.**
+   `captured_margin` under `'cannibalize'` and under `'recapture'` measure
+   different economics; recapture's numbers run higher on the same data, so a
+   "which scored best" across the two always picks recapture. Which model
+   applies is a business question (`anofox-optimize-formulate`), not a
+   metric. The long form's `demand_on_delist` column and the scalar result's
+   field say which model a stored answer was scored under.
 7. **`as_given` in a `*_by` long form is item-id order**, because the long
    forms take items in id order. It is today's order only when the ids sort
    that way; otherwise the "savings" over it are invented. Baseline today's
@@ -62,7 +72,10 @@ compare against the weak member.
 
 Same arguments as the matching `*_by`; one row per group, algorithm and metric
 (`model_id, metric, value, conf_low, conf_high, row_order`; the confidence
-columns are NULL — these are deterministic decisions).
+columns are NULL — these are deterministic decisions). Every summary also has
+the metrics `bound` and `gap` (NULL value when no bound is known) and
+`proven_optimal` (1.0 when the guarantee is `'exact'`, else 0.0), not repeated
+in the table below.
 
 | Objectives | Metrics |
 |---|---|
@@ -71,8 +84,7 @@ columns are NULL — these are deterministic decisions).
 | `opt_knapsack_objectives_by` | `items_selected`, `total_value`, `total_weight` |
 | `opt_sequence_objectives_by` | `total_setup` |
 | `opt_schedule_objectives_by` | `late_jobs`, `makespan`, `total_weighted_tardiness` |
-| `opt_assortment_objectives_by` | `captured_margin` (cannibalisation model), `items_listed` |
-| `opt_assortment_recapture_objectives_by` | `captured_margin` (recapture model, not comparable with the row above), `items_listed` |
+| `opt_assortment_objectives_by` | `captured_margin` (under the model `demand_on_delist :=` names; not comparable across the two), `items_listed` |
 | `opt_portfolio_objectives_by` | `expected_return`, `holdings`, `sharpe`, `volatility` |
 
 ```sql
@@ -195,7 +207,8 @@ JOIN opt_schedule_objectives_by('jobs', 'job', 'minutes', 'due', 'priority',
 -- (1025 here), and the other model's number (1280) says nothing about it
 WITH shelf AS (
   SELECT item, margin, demand, listed
-  FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 3)
+  FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 3,
+                         demand_on_delist := 'cannibalize')
 ),
 taken AS (             -- demand a listed product loses to listed look-alikes
   SELECT s.to_id AS item, sum(s.value * j.demand) AS taken
@@ -209,17 +222,18 @@ gained AS (            -- demand a listed product wins from delisted ones, at it
   JOIN shelf i ON i.item = s.to_id AND i.listed
 ),
 scores AS (
-  SELECT sum(i.margin * greatest(i.demand - coalesce(t.taken, 0), 0))      AS as_cannibalisation,
+  SELECT sum(i.margin * greatest(i.demand - coalesce(t.taken, 0), 0))      AS as_cannibalization,
          sum(i.margin * i.demand) + (SELECT coalesce(gained, 0) FROM gained) AS as_recapture
   FROM shelf i LEFT JOIN taken t USING (item)
   WHERE i.listed
 ),
 reported AS (
   SELECT value AS reported
-  FROM opt_assortment_objectives_by('products', 'sku', 'margin', 'demand', 'substitution', 3)
+  FROM opt_assortment_objectives_by('products', 'sku', 'margin', 'demand', 'substitution', 3,
+                                    demand_on_delist := 'cannibalize')
   WHERE metric = 'captured_margin'
 )
-SELECT abs(reported - as_cannibalisation) < 1e-9 AS matches_its_own_model
+SELECT abs(reported - as_cannibalization) < 1e-9 AS matches_its_own_model
 FROM reported, scores;
 ```
 
@@ -255,8 +269,8 @@ down: pallets rather than grams) if you need the proven optimum.
 
 Every family ships a poor-but-valid member on purpose: `pack_next_fit`,
 `wave_as_given`, `knapsack_greedy_value`, `sequence_as_given`,
-`schedule_edd`, `assortment_top_margin`, `assortment_recapture_top_margin`,
-`portfolio_top_return`.
+`schedule_edd`, `assortment_top_margin` (under the same `demand_on_delist`
+as the solve), `portfolio_top_return`.
 
 ```sql
 SELECT opt_pack_next_fit(sizes, cap).bins_used AS today,
@@ -283,6 +297,91 @@ FROM m;
 
 The improved `"order"` is then in positions: `today.job` where `pos = order[k]`
 is the k-th job to run.
+
+### Checking a multiple-choice knapsack plan
+
+Every budget must fit by the **ordered** sum (options in unit, option order,
+`list_sum`), exactly one option per unit, and the weak member is the baseline:
+
+```sql
+SELECT model_id,
+       sum(value) FILTER (WHERE selected) AS saving,
+       list_sum(list(cost[1] ORDER BY unit, option) FILTER (WHERE selected)) <= 90 AS cash_fits,
+       list_sum(list(cost[2] ORDER BY unit, option) FILTER (WHERE selected)) <= 6 AS heads_fit,
+       count(*) FILTER (WHERE selected) = count(DISTINCT unit) AS one_per_unit
+FROM opt_mckp_by('levers', 'warehouse', 'lever', 'saving', ['cash', 'heads'], budget := [90, 6],
+                 algorithms := ['greedy_incremental', 'best_of'])
+GROUP BY model_id ORDER BY model_id;
+```
+
+Read `guarantee` before calling a plan optimal: a heuristic carries the LP
+relaxation as `bound`, and a MIP stopped by `anofox_optimize_time_limit` says
+`'feasible'`. `shadow_price` is the LP relaxation's dual: re-solve with the
+larger budget before promising what the extra budget buys.
+
+### Lot sizing: check the plan, not just the cost
+
+The capacity of each resource and period holds when, per item, usage times
+production plus the setup time is summed in item order in doubles:
+
+```sql
+SELECT p.model_id, p.period,
+       list_sum(list(u.time_per_unit * p.production + CASE WHEN p.setup THEN i.setup_time ELSE 0 END
+                     ORDER BY p.item)) <= any_value(c.available) AS within_capacity
+FROM opt_lotsize_by('lot_demand', 'lot_items', 'lot_usage', 'lot_capacity', algorithms := ['lot_for_lot']) p
+JOIN lot_items i USING (item) JOIN lot_usage u USING (item)
+JOIN lot_capacity c ON c.resource = u.resource AND c.period = p.period
+GROUP BY ALL ORDER BY p.period;
+```
+
+`capacity_dual` is the saving per extra unit of capacity in the LP with the
+setups fixed at the plan, not a property of the integer problem. The
+heuristics' `bound` is the LP relaxation, weak for setups: a large gap there
+says little. `status = 'not_found'` from a heuristic does not prove there is no
+plan; `'infeasible'` does (guarantee `'exact'`).
+
+### Allocation: the baselines and what to check
+
+`transport_proportional` (pro-rata: everyone at the same fill rate, freight
+ignored) is today's spreadsheet; `transport_priority_fill` is the weak greedy.
+On the brake fixture pro-rata pays 9,807.09 against `lp`'s 4,222 for the same
+588 units. Compare under the objective you asked for: `min_fill` for
+`'fair_share'`, the `priority_value` metric for `'max_priority_fill'`,
+`delivered` then `total_cost` for `'min_cost'`. The baselines have no bound
+and no `shadow_price`.
+
+```sql
+SELECT model_id, metric, round(value, 2) AS value
+FROM opt_transport_objectives_by('brake_plants', 'brake_customers', 'brake_freight',
+                                 algorithms := ['proportional', 'priority_fill', 'lp'])
+WHERE metric IN ('delivered', 'total_cost', 'min_fill') ORDER BY metric, model_id;
+```
+
+Feasibility: per source, `list_sum` of its lanes' flows in lane order is
+within supply; per sink, within demand. For `'min_cost'` optimality, the MODI
+check (reduced costs ≥ 0 with a dummy source for the shortage) runs in plain
+SQL — see `test/sql/usecase_transport.test`. A `shadow_price` is a slope:
+confirm a capacity decision by re-solving with the extra units.
+
+### Several capacities: check every dimension
+
+The weak members are `pack_vector_next_fit` and `knapsack_md_greedy_dominant`.
+A bin or selection fits only when **every** dimension fits, summed in item
+order:
+
+```sql
+WITH placed AS (FROM opt_pack_vector_by('vm_demand', 'vm', 'resource', 'amount', 'host_size',
+                                        algorithms := ['next_fit', 'best_of']))
+SELECT bool_and(load <= cap) AS every_host_fits
+FROM (SELECT model_id, bin, dim, any_value(capacity) AS cap, list_sum(list(size ORDER BY item)) AS load
+      FROM placed GROUP BY ALL);
+```
+
+The packing `bound` is the L1 bound (largest per-dimension `ceil(total /
+capacity)`); it ignores how dimensions interact, so `heuristic` above it means
+unproven, not necessarily suboptimal. The knapsack `bound` is the LP
+relaxation. A MIP answer repaired by the item-order rule is reported as
+`heuristic`, never `exact`.
 
 ## Tests that could fail
 

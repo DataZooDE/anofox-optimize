@@ -65,16 +65,16 @@ SELECT id, v IS NULL, v.sharpe IS NULL AND v.expected_return IS NULL AND v.volat
 
 # assortment: NULL result and all struct fields, with valid neighbours.
 query III
-WITH r AS (SELECT id, opt_assortment_top_margin([1.0]::DOUBLE[],[1.0]::DOUBLE[],[0.0]::DOUBLE[],CASE WHEN x IS NULL THEN NULL::BIGINT ELSE 1 END) AS v FROM followup_small)
+WITH r AS (SELECT id, opt_assortment_top_margin([1.0]::DOUBLE[],[1.0]::DOUBLE[],[0.0]::DOUBLE[],CASE WHEN x IS NULL THEN NULL::BIGINT ELSE 1 END,'cannibalize') AS v FROM followup_small)
 SELECT id, v IS NULL, v.captured_margin IS NULL AND v.listed IS NULL FROM r ORDER BY id;
 ----
 1	false	false
 2	true	true
 3	false	false
 
-# assortment recapture: NULL result and all struct fields, with valid neighbours.
+# assortment, recapture model: NULL result and all struct fields, with valid neighbours.
 query III
-WITH r AS (SELECT id, opt_assortment_recapture_top_margin([1.0]::DOUBLE[],[1.0]::DOUBLE[],[0.0]::DOUBLE[],CASE WHEN x IS NULL THEN NULL::BIGINT ELSE 1 END) AS v FROM followup_small)
+WITH r AS (SELECT id, opt_assortment_top_margin([1.0]::DOUBLE[],[1.0]::DOUBLE[],[0.0]::DOUBLE[],CASE WHEN x IS NULL THEN NULL::BIGINT ELSE 1 END,'recapture') AS v FROM followup_small)
 SELECT id, v IS NULL, v.captured_margin IS NULL AND v.listed IS NULL FROM r ORDER BY id;
 ----
 1	false	false
@@ -155,16 +155,16 @@ SELECT count(*) FILTER (WHERE absent != (v IS NULL) OR
 
 # assortment: 5000 rows force output-vector reuse across chunks.
 query I
-WITH r AS (SELECT x IS NULL AS absent, opt_assortment_top_margin([1.0]::DOUBLE[],[1.0]::DOUBLE[],[0.0]::DOUBLE[],CASE WHEN x IS NULL THEN NULL::BIGINT ELSE 1 END) AS v FROM followup_big)
+WITH r AS (SELECT x IS NULL AS absent, opt_assortment_top_margin([1.0]::DOUBLE[],[1.0]::DOUBLE[],[0.0]::DOUBLE[],CASE WHEN x IS NULL THEN NULL::BIGINT ELSE 1 END,'cannibalize') AS v FROM followup_big)
 SELECT count(*) FILTER (WHERE absent != (v IS NULL) OR
   (NOT absent AND (v.captured_margin IS NULL OR v.listed IS NULL OR
     list_count(list_filter(v.listed, lambda e: e IS NULL)) != 0))) FROM r;
 ----
 0
 
-# assortment recapture: 5000 rows force output-vector reuse across chunks.
+# assortment, recapture model: 5000 rows force output-vector reuse across chunks.
 query I
-WITH r AS (SELECT x IS NULL AS absent, opt_assortment_recapture_top_margin([1.0]::DOUBLE[],[1.0]::DOUBLE[],[0.0]::DOUBLE[],CASE WHEN x IS NULL THEN NULL::BIGINT ELSE 1 END) AS v FROM followup_big)
+WITH r AS (SELECT x IS NULL AS absent, opt_assortment_top_margin([1.0]::DOUBLE[],[1.0]::DOUBLE[],[0.0]::DOUBLE[],CASE WHEN x IS NULL THEN NULL::BIGINT ELSE 1 END,'recapture') AS v FROM followup_big)
 SELECT count(*) FILTER (WHERE absent != (v IS NULL) OR
   (NOT absent AND (v.captured_margin IS NULL OR v.listed IS NULL OR
     list_count(list_filter(v.listed, lambda e: e IS NULL)) != 0))) FROM r;

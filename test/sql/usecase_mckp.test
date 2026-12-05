@@ -1,0 +1,245 @@
+# name: test/sql/usecase_mckp.test
+# description: multiple-choice knapsack (#40) on two business cases, each with
+#              its optimum proven in SQL without calling the extension
+# group: [anofox_optimize]
+
+require anofox_optimize
+
+# ── case 1: marketing mix ────────────────────────────────────────────────────
+# 15 regions, 4 spend levels each (0, 1, 2 or 3 steps of a regional step size
+# of 5-10 kEUR), one marketing budget of 100 kEUR. The response is S-shaped:
+# the first step buys 1 unit of lift, the second 3 more, the third 1 more. On
+# such a curve the first step is below the line from 0 to the second, so the
+# classical LP-dominance greedy never considers it and stops at the first
+# increment that no longer fits, leaving budget idle.
+
+statement ok
+CREATE TABLE mix AS
+SELECT r AS region, l AS level,
+       (l * (5 + (r * 3) % 6))::DOUBLE AS spend,
+       ((2 + (r * 7) % 9) * [0, 1, 4, 5][l + 1])::DOUBLE AS lift
+FROM range(1, 16) a(r), range(0, 4) b(l);
+
+# The optimum by a recursive-CTE dynamic program over the regions: best[c+1]
+# is the most lift for a spend of at most c kEUR over the regions so far.
+statement ok
+CREATE TABLE mix_dp AS
+WITH RECURSIVE o AS (
+    SELECT region, list(spend::BIGINT ORDER BY level) AS s, list(lift ORDER BY level) AS v FROM mix GROUP BY region),
+dp(r, best) AS (
+    SELECT 0, [0.0::DOUBLE FOR c IN range(0, 101)]
+    UNION ALL
+    SELECT dp.r + 1,
+           [list_max([CASE WHEN c >= o.s[i] THEN dp.best[c - o.s[i] + 1] + o.v[i] END FOR i IN range(1, 5)])
+            FOR c IN range(0, 101)]
+    FROM dp JOIN o ON o.region = dp.r + 1
+    WHERE dp.r < 15)
+SELECT best[101] AS optimum FROM dp WHERE r = 15;
+
+query I
+SELECT optimum FROM mix_dp;
+----
+264.0
+
+statement ok
+CREATE TABLE mix_solved AS
+WITH l AS (SELECT list(region ORDER BY region, level) AS u, list(lift ORDER BY region, level) AS v,
+                  list([spend] ORDER BY region, level) AS c, list(spend ORDER BY region, level) AS s FROM mix)
+SELECT m, s, CASE m WHEN 'greedy_incremental' THEN opt_mckp_greedy_incremental(u, v, c, [100.0])
+                    WHEN 'lp_rounding' THEN opt_mckp_lp_rounding(u, v, c, [100.0])
+                    WHEN 'exact' THEN opt_mckp_exact(u, v, c, [100.0])
+                    ELSE opt_mckp_best_of(u, v, c, [100.0]) END AS r
+FROM l, (VALUES ('greedy_incremental'), ('lp_rounding'), ('exact'), ('best_of')) t(m);
+
+# Every member: exactly one level per region, and the chosen spend, summed in
+# item order in doubles, within the budget and equal to total_cost.
+query I
+SELECT count(*) FROM mix_solved
+WHERE len(r.chosen) <> 60
+   OR len([x FOR x IN r.chosen IF x]) <> 15
+   OR list_sum([s[i] FOR i IN range(1, 61) IF r.chosen[i]]) > 100.0
+   OR list_sum([s[i] FOR i IN range(1, 61) IF r.chosen[i]]) <> r.total_cost[1]
+   OR r.status = 'infeasible';
+----
+0
+
+# One level per REGION, not just 15 levels in total.
+query I
+SELECT count(*) FROM (
+    SELECT m, region, count(*) FILTER (WHERE r.chosen[(region - 1) * 4 + level + 1]) AS picked
+    FROM mix_solved, mix GROUP BY ALL) WHERE picked <> 1;
+----
+0
+
+# exact and best_of reach the DP optimum and say so.
+query TRTT
+SELECT m, r.total_value, r.status, r.guarantee FROM mix_solved WHERE m IN ('exact', 'best_of') ORDER BY m;
+----
+best_of	264.0	optimal	exact
+exact	264.0	optimal	exact
+
+# The weak member is measurably worse: at least 5% below the optimum.
+query I
+SELECT r.total_value <= 0.95 * optimum FROM mix_solved, mix_dp WHERE m = 'greedy_incremental';
+----
+true
+
+# A heuristic answer carries the LP relaxation as its bound, never below the
+# optimum, and a positive gap; its guarantee is not 'exact'.
+query I
+SELECT count(*) FROM mix_solved, mix_dp
+WHERE m IN ('greedy_incremental', 'lp_rounding') AND r.total_value < optimum
+  AND (r.bound < optimum OR r.gap <= 0 OR r.guarantee <> 'heuristic' OR r.status <> 'heuristic');
+----
+0
+
+# The long form: one row per (region, level), the chosen levels marked; its
+# default algorithm is best_of.
+query RI
+SELECT sum(value) FILTER (selected), count(*) FILTER (selected) FROM opt_mckp_by('mix', 'region', 'level', 'lift', 'spend', budget := 100);
+----
+264.0	15
+
+query I
+SELECT list_sum(list(cost[1] ORDER BY unit, option) FILTER (selected)) <= 100
+FROM opt_mckp_by('mix', 'region', 'level', 'lift', 'spend', budget := 100);
+----
+true
+
+# ── case 2: cash and headcount ──────────────────────────────────────────────
+# 6 warehouses each take one lever: none, automation (cash, no people) or extra
+# staffing (little cash, one head). Budgets: 90 kEUR cash and 6 heads.
+
+statement ok
+CREATE TABLE levers AS
+SELECT u AS warehouse, o AS lever,
+       [0, 20 + (u * 13) % 17, 2 + (u * 5) % 4][o + 1]::DOUBLE AS cash,
+       [0, 0, 1 + (u * 3) % 3][o + 1]::DOUBLE AS heads,
+       [0, 30 + (u * 11) % 23, 18 + (u * 7) % 19][o + 1]::DOUBLE AS saving
+FROM range(0, 6) a(u), range(0, 3) b(o);
+
+# All 3^6 = 729 plans enumerated: plan p takes lever (p // 3^u) % 3 at warehouse u.
+statement ok
+CREATE TABLE levers_enum AS
+SELECT p, sum(saving) AS saving, sum(cash) AS cash, sum(heads) AS heads
+FROM range(0, 729) t(p), levers WHERE lever = (p // (3 ** warehouse)::BIGINT) % 3 GROUP BY p;
+
+query II
+SELECT count(*), max(saving) FILTER (cash <= 90 AND heads <= 6) FROM levers_enum;
+----
+729	220.0
+
+statement ok
+CREATE TABLE levers_solved AS
+WITH l AS (SELECT list(warehouse ORDER BY warehouse, lever) AS u, list(saving ORDER BY warehouse, lever) AS v,
+                  list([cash, heads] ORDER BY warehouse, lever) AS c,
+                  list(cash ORDER BY warehouse, lever) AS cs, list(heads ORDER BY warehouse, lever) AS hs FROM levers)
+SELECT m, cs, hs, CASE m WHEN 'greedy_incremental' THEN opt_mckp_greedy_incremental(u, v, c, [90.0, 6.0])
+                         WHEN 'lp_rounding' THEN opt_mckp_lp_rounding(u, v, c, [90.0, 6.0])
+                         WHEN 'exact' THEN opt_mckp_exact(u, v, c, [90.0, 6.0])
+                         ELSE opt_mckp_best_of(u, v, c, [90.0, 6.0]) END AS r
+FROM l, (VALUES ('greedy_incremental'), ('lp_rounding'), ('exact'), ('best_of')) t(m);
+
+# Feasible for both budgets, by the ordered sum, for every member.
+query I
+SELECT count(*) FROM levers_solved
+WHERE len([x FOR x IN r.chosen IF x]) <> 6
+   OR list_sum([cs[i] FOR i IN range(1, 19) IF r.chosen[i]]) > 90.0
+   OR list_sum([hs[i] FOR i IN range(1, 19) IF r.chosen[i]]) > 6.0
+   OR r.total_cost <> [list_sum([cs[i] FOR i IN range(1, 19) IF r.chosen[i]]),
+                       list_sum([hs[i] FOR i IN range(1, 19) IF r.chosen[i]])];
+----
+0
+
+# Two budgets and fractional-capable data take the MIP path: exact is proven
+# optimal and equals the enumeration.
+query TRTT
+SELECT m, r.total_value, r.status, r.guarantee FROM levers_solved WHERE m IN ('exact', 'best_of') ORDER BY m;
+----
+best_of	220.0	optimal	exact
+exact	220.0	optimal	exact
+
+query I
+SELECT r.total_value <= 0.95 * 220.0 FROM levers_solved WHERE m = 'greedy_incremental';
+----
+true
+
+# The long form with one cost column per budget, in budget order.
+query R
+SELECT sum(value) FILTER (selected) FROM opt_mckp_by('levers', 'warehouse', 'lever', 'saving', ['cash', 'heads'],
+                                                     budget := [90, 6]);
+----
+220.0
+
+query RRRR
+SELECT max(value) FILTER (model_id = 'exact' AND metric = 'total_value'),
+       max(value) FILTER (model_id = 'exact' AND metric = 'proven_optimal'),
+       max(value) FILTER (model_id = 'exact' AND metric = 'gap'),
+       max(value) FILTER (model_id = 'greedy_incremental' AND metric = 'proven_optimal')
+FROM opt_mckp_objectives_by('levers', 'warehouse', 'lever', 'saving', ['cash', 'heads'], budget := [90, 6],
+                            algorithms := ['greedy_incremental', 'exact']);
+----
+220.0	1.0	0.0	0.0
+
+# ── the shadow price: a hand-derived LP dual ─────────────────────────────────
+# Three campaigns, each off or on: A costs 4 for 8, B costs 5 for 15, C costs 6
+# for 9; budget 8. The LP relaxation takes B (15/5 = 3 per unit), then 3/4 of A
+# (8/4 = 2 per unit), which uses the budget up: one more unit of budget buys
+# 1/4 more of A, worth 2. So the dual is 2, the LP bound 15 + 6 = 21, and the
+# integer optimum 15 (B alone; B with A or C is over budget).
+statement ok
+CREATE TABLE camp AS SELECT [1, 1, 2, 2, 3, 3] AS u, [0.0, 8.0, 0.0, 15.0, 0.0, 9.0] AS v,
+       [[0.0], [4.0], [0.0], [5.0], [0.0], [6.0]] AS c;
+
+query TRRRR
+SELECT m, r.total_value, r.shadow_price[1], r.bound, len(r.shadow_price) FROM (
+    SELECT 'greedy_incremental' AS m, opt_mckp_greedy_incremental(u, v, c, [8.0]) AS r FROM camp
+    UNION ALL SELECT 'lp_rounding', opt_mckp_lp_rounding(u, v, c, [8.0]) FROM camp
+    UNION ALL SELECT 'exact', opt_mckp_exact(u, v, c, [8.0]) FROM camp
+    UNION ALL SELECT 'best_of', opt_mckp_best_of(u, v, c, [8.0]) FROM camp) ORDER BY m;
+----
+best_of	15.0	2.0	15.0	1
+exact	15.0	2.0	15.0	1
+greedy_incremental	15.0	2.0	21.0	1
+lp_rounding	15.0	2.0	21.0	1
+
+# Recheck the dual by its definition: the LP bound a heuristic reports is 21
+# at budget 8 and 23 = 21 + 2 at budget 9.
+query RR
+SELECT opt_mckp_greedy_incremental(u, v, c, [8.0]).bound, opt_mckp_greedy_incremental(u, v, c, [9.0]).bound FROM camp;
+----
+21.0	23.0
+
+# ── infeasible: the budget is below the cheapest plan ────────────────────────
+# Three regions whose cheapest level costs 5 each: 15 > 12. No plan comes
+# back, only the budget to raise.
+query TTTTTT
+SELECT m, r.status, r.violated, r.chosen IS NULL, r.total_value IS NULL, r.total_cost IS NULL FROM (
+    SELECT 'greedy_incremental' AS m, opt_mckp_greedy_incremental([1, 1, 2, 2, 3, 3], [1.0, 2.0, 1.0, 2.0, 1.0, 2.0],
+                                      [[5.0], [9.0], [5.0], [9.0], [5.0], [9.0]], [12.0]) AS r
+    UNION ALL SELECT 'lp_rounding', opt_mckp_lp_rounding([1, 1, 2, 2, 3, 3], [1.0, 2.0, 1.0, 2.0, 1.0, 2.0],
+                                      [[5.0], [9.0], [5.0], [9.0], [5.0], [9.0]], [12.0])
+    UNION ALL SELECT 'exact', opt_mckp_exact([1, 1, 2, 2, 3, 3], [1.0, 2.0, 1.0, 2.0, 1.0, 2.0],
+                                      [[5.0], [9.0], [5.0], [9.0], [5.0], [9.0]], [12.0])
+    UNION ALL SELECT 'best_of', opt_mckp_best_of([1, 1, 2, 2, 3, 3], [1.0, 2.0, 1.0, 2.0, 1.0, 2.0],
+                                      [[5.0], [9.0], [5.0], [9.0], [5.0], [9.0]], [12.0])) ORDER BY m;
+----
+best_of	infeasible	budget[1]	true	true	true
+exact	infeasible	budget[1]	true	true	true
+greedy_incremental	infeasible	budget[1]	true	true	true
+lp_rounding	infeasible	budget[1]	true	true	true
+
+# The second budget named when it is the one that cannot be met.
+query TT
+SELECT r.status, r.violated FROM (SELECT opt_mckp_exact([1, 1, 2, 2], [1.0, 2.0, 1.0, 2.0],
+                                  [[0.0, 3.0], [9.0, 4.0], [0.0, 3.0], [9.0, 4.0]], [100.0, 5.0]) AS r);
+----
+infeasible	budget[2]
+
+# The long form keeps every option row, marks none selected and carries the
+# status, so an infeasible group is visible rather than missing.
+query TTII
+SELECT any_value(status), any_value(violated), count(*), count(selected)
+FROM opt_mckp_by('(SELECT * FROM mix WHERE level > 0)', 'region', 'level', 'lift', 'spend', budget := 12);
+----
+infeasible	budget[1]	45	0

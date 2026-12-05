@@ -109,3 +109,68 @@ SELECT * FROM (VALUES ('AAA', 'AAA', 0.040), ('BBB', 'BBB', 0.030), ('CCC', 'CCC
                       ('AAA', 'BBB', 0.006), ('AAA', 'CCC', 0.030), ('BBB', 'CCC', 0.004),
                       ('CCC', 'EEE', 0.007), ('DDD', 'EEE', 0.002))
        AS t(from_id, to_id, value);
+
+-- mckp: 6 warehouses x 3 levers (none, automation, extra staffing), budgets 90 cash and 6 heads;
+-- the optimum is 220 (all 729 plans enumerated in test/sql/usecase_mckp.test).
+CREATE TABLE levers AS
+SELECT u AS warehouse, ['none', 'automation', 'staffing'][o + 1] AS lever,
+       [0, 20 + (u * 13) % 17, 2 + (u * 5) % 4][o + 1]::DOUBLE AS cash,
+       [0, 0, 1 + (u * 3) % 3][o + 1]::DOUBLE AS heads,
+       [0, 30 + (u * 11) % 23, 18 + (u * 7) % 19][o + 1]::DOUBLE AS saving
+FROM range(0, 6) a(u), range(0, 3) b(o);
+-- mckp: 15 regions x 4 spend levels with an S-shaped response, one budget; optimum 264 at 100.
+CREATE TABLE spend_levels AS
+SELECT r AS region, l AS level, (l * (5 + (r * 3) % 6))::DOUBLE AS spend,
+       ((2 + (r * 7) % 9) * [0, 1, 4, 5][l + 1])::DOUBLE AS lift
+FROM range(1, 16) a(r), range(0, 4) b(l);
+
+-- lot_demand(item, period, qty), lot_items(item, holding_cost, setup_cost, setup_time, lot_multiple),
+-- lot_usage(item, resource, time_per_unit), lot_capacity(resource, period, available): a bakery, 3 items x 6 days,
+-- one oven that runs only 60 minutes on day 3 (test/sql/usecase_lotsize.test proves the optimum, 693).
+CREATE TABLE lot_demand AS
+SELECT * FROM (VALUES
+ ('bread', 1, 30.0), ('bread', 2, 20.0), ('bread', 3, 40.0), ('bread', 4, 20.0), ('bread', 5, 30.0), ('bread', 6, 20.0),
+ ('cake',  1, 10.0), ('cake',  2, 10.0), ('cake',  3, 20.0), ('cake',  4, 10.0), ('cake',  5, 10.0), ('cake',  6, 10.0),
+ ('rolls', 1, 20.0), ('rolls', 2, 20.0), ('rolls', 3, 30.0), ('rolls', 4, 10.0), ('rolls', 5, 20.0), ('rolls', 6, 20.0))
+       AS t(item, period, qty);
+CREATE TABLE lot_items AS
+SELECT * FROM (VALUES ('bread', 0.5, 60.0, 20.0, 10.0), ('cake', 1.0, 80.0, 25.0, 10.0), ('rolls', 0.4, 50.0, 15.0, 10.0))
+       AS t(item, holding_cost, setup_cost, setup_time, lot_multiple);
+CREATE TABLE lot_usage AS SELECT item, 'oven' AS resource, 1.0 AS time_per_unit FROM lot_items;
+CREATE TABLE lot_capacity AS
+SELECT 'oven' AS resource, p AS period, CASE WHEN p = 3 THEN 60.0 ELSE 140.0 END AS available FROM range(1, 7) r(p);
+
+-- brake_plants(source, qty), brake_customers(sink, qty, priority) and
+-- brake_freight(source, sink, unit_cost): 588 brake sets against 735 ordered.
+CREATE TABLE brake_plants AS
+SELECT source, qty::DOUBLE AS qty FROM (VALUES ('Brno', 151), ('Lyon', 208), ('Porto', 229)) AS t(source, qty);
+CREATE TABLE brake_customers AS
+SELECT sink, qty::DOUBLE AS qty, priority::DOUBLE AS priority
+FROM (VALUES ('Axle-OEM', 125, 2), ('Bolt-Moto', 113, 1), ('Crank-Auto', 158, 3),
+             ('Disc-Truck', 114, 5), ('Ebike-Co', 100, 1), ('Fleet-Bus', 125, 4)) AS t(sink, qty, priority);
+CREATE TABLE brake_freight AS
+SELECT p.source, c.sink, f.cost::DOUBLE AS unit_cost
+FROM (VALUES (1, 1, 11), (1, 2, 14), (1, 3, 21), (1, 4, 21), (1, 5, 32), (1, 6, 35),
+             (2, 1, 13), (2, 2, 10), (2, 3,  4), (2, 4,  5), (2, 5, 15), (2, 6, 19),
+             (3, 1, 30), (3, 2, 27), (3, 3, 20), (3, 4, 19), (3, 5,  9), (3, 6,  5)) AS f(i, j, cost)
+JOIN (SELECT source, row_number() OVER (ORDER BY source) AS i FROM brake_plants) p USING (i)
+JOIN (SELECT sink, row_number() OVER (ORDER BY sink) AS j FROM brake_customers) c USING (j);
+
+-- vm_demand(vm, resource, amount): one row per VM and resource; host_size(dim, capacity): one row per
+-- resource. Six VMs that fill two hosts exactly (VMs 1, 3, 5 and 2, 4, 6), listed by role.
+CREATE TABLE vm_demand AS
+SELECT vm, unnest(['cpu', 'ram']) AS resource, unnest([cpu, ram]) AS amount
+FROM (VALUES (1, 14.0, 16.0), (2, 15.0, 20.0), (3, 4.0, 72.0), (4, 5.0, 68.0), (5, 14.0, 40.0), (6, 12.0, 40.0))
+     AS t(vm, cpu, ram);
+CREATE TABLE host_size AS SELECT * FROM (VALUES ('cpu', 32.0), ('ram', 128.0)) AS t(dim, capacity);
+
+-- consignment_dims(item, dim, value, amount): one row per consignment and dimension, the value repeated;
+-- truck(dim, capacity). Heavy-and-small against light-and-bulky consignments.
+CREATE TABLE consignment_dims AS
+SELECT item, unnest(['kg', 'm3']) AS dim, value, unnest([kg, m3]) AS amount
+FROM (VALUES (1, 264.0, 270.0, 1.0), (2, 375.0, 340.0, 3.0), (3, 513.0, 260.0, 9.0), (4, 738.0, 90.0, 12.0),
+             (5, 570.0, 360.0, 9.0), (6, 407.0, 330.0, 5.0), (7, 564.0, 100.0, 9.0), (8, 488.0, 50.0, 11.0),
+             (9, 240.0, 250.0, 2.0), (10, 532.0, 410.0, 3.0), (11, 479.0, 300.0, 8.0), (12, 439.0, 360.0, 9.0),
+             (13, 578.0, 50.0, 10.0), (14, 469.0, 60.0, 10.0))
+     AS t(item, value, kg, m3);
+CREATE TABLE truck AS SELECT * FROM (VALUES ('kg', 1000.0), ('m3', 20.0)) AS t(dim, capacity);

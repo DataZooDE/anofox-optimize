@@ -1,0 +1,228 @@
+# name: test/sql/usecase_vector.test
+# description: use case (#43) — VM placement over CPU and RAM, truck loading over kg and m³
+# group: [anofox_optimize]
+
+require anofox_optimize
+
+# ── VM placement: 30 VMs onto hosts of 32 vCPU and 128 GB RAM ────────────────
+#
+# Built so the optimum is KNOWN without calling the extension: the 30 VMs are
+# ten triples, and each triple (planned_host) fills one host EXACTLY in both
+# dimensions. So 10 hosts suffice, and the CPU total (320 / 32) and the RAM
+# total (1280 / 128) each prove that 9 do not: the optimum is 10. The VMs
+# arrive grouped by role (CPU-heavy, then RAM-heavy, then the remainders),
+# which is the order next-fit is worst on.
+
+statement ok
+CREATE TABLE vms AS SELECT * FROM (VALUES
+(1, 14, 16, 1), (2, 15, 20, 2), (3, 16, 24, 3), (4, 17, 16, 4), (5, 14, 20, 5),
+(6, 15, 24, 6), (7, 16, 16, 7), (8, 17, 20, 8), (9, 14, 24, 9), (10, 15, 16, 10),
+(11, 4, 72, 1), (12, 5, 68, 2), (13, 6, 64, 3), (14, 4, 60, 4), (15, 5, 56, 5),
+(16, 6, 72, 6), (17, 4, 68, 7), (18, 5, 64, 8), (19, 6, 60, 9), (20, 4, 56, 10),
+(21, 14, 40, 1), (22, 12, 40, 2), (23, 10, 40, 3), (24, 11, 52, 4), (25, 13, 52, 5),
+(26, 11, 32, 6), (27, 12, 44, 7), (28, 10, 44, 8), (29, 12, 44, 9), (30, 13, 56, 10)
+) t(vm, cpu, ram, planned_host);
+
+statement ok
+CREATE TABLE host_size AS SELECT * FROM (VALUES ('cpu', 32.0), ('ram', 128.0)) t(dim, capacity);
+
+# The long form the producers take: one row per VM and resource.
+statement ok
+CREATE TABLE vm_demand AS
+SELECT vm, 'cpu' AS resource, cpu AS amount FROM vms UNION ALL SELECT vm, 'ram', ram FROM vms;
+
+# The independent proof: every planned host is full in both dimensions (summed
+# in VM order, as the fit rule says), and the L1 bound over each dimension is 10.
+query IIII
+SELECT count(*), count(*) FILTER (WHERE c = 32 AND r = 128),
+       (SELECT ceil(sum(cpu) / 32) FROM vms), (SELECT ceil(sum(ram) / 128) FROM vms)
+FROM (SELECT planned_host, list_sum(list(cpu::DOUBLE ORDER BY vm)) AS c, list_sum(list(ram::DOUBLE ORDER BY vm)) AS r
+      FROM vms GROUP BY planned_host);
+----
+10	10	10	10
+
+statement ok
+CREATE TABLE vm_lists AS
+SELECT list([cpu, ram]::DOUBLE[] ORDER BY vm) AS sizes, [32.0, 128.0] AS cap FROM vms;
+
+# Every member, by name: next_fit (the weak one) needs at least 12 hosts here.
+query IIIIII
+SELECT opt_pack_vector_next_fit(sizes, cap).bins_used >= 12,
+       opt_pack_vector_next_fit(sizes, cap).bins_used,
+       opt_pack_vector_first_fit_decreasing(sizes, cap).bins_used,
+       opt_pack_vector_exact(sizes, cap).bins_used,
+       opt_pack_vector_best_of(sizes, cap).bins_used,
+       opt_pack_vector_best_of(sizes, cap).guarantee
+FROM vm_lists;
+----
+true	17	13	10	10	exact
+
+# The certificate: a heuristic answer carries the proven L1 bound and its gap.
+query IIII
+SELECT r.guarantee, r.bound, round(r.gap, 6), r.bins_used FROM (SELECT opt_pack_vector_next_fit(sizes, cap) AS r FROM vm_lists);
+----
+heuristic	10.0	0.411765	17
+
+query III
+SELECT r.guarantee, r.bound, r.gap FROM (SELECT opt_pack_vector_exact(sizes, cap) AS r FROM vm_lists);
+----
+exact	10.0	0.0
+
+# Feasibility of EVERY member, from the producer's long form: one host per VM,
+# hosts numbered 1..bins_used, and no host over capacity in ANY dimension when
+# its demands are summed in VM order with list_sum in doubles.
+statement ok
+CREATE TABLE placed AS
+FROM opt_pack_vector_by('vm_demand', 'vm', 'resource', 'amount', 'host_size',
+                        algorithms := ['next_fit', 'first_fit_decreasing', 'exact', 'best_of']);
+
+query I
+SELECT count(*) FROM (SELECT model_id, item FROM placed GROUP BY ALL HAVING count(DISTINCT bin) <> 1 OR count(*) <> 2);
+----
+0
+
+query I
+SELECT count(*) FROM (SELECT model_id, bin, dim, any_value(capacity) AS cap, list_sum(list(size ORDER BY item)) AS load
+                      FROM placed GROUP BY ALL) WHERE load > cap;
+----
+0
+
+query IIII
+SELECT model_id, count(DISTINCT bin), max(bin), any_value(guarantee) FROM placed GROUP BY model_id ORDER BY model_id;
+----
+best_of	10	10	exact
+exact	10	10	exact
+first_fit_decreasing	13	13	heuristic
+next_fit	17	17	heuristic
+
+# The summary agrees with the long form.
+query III
+SELECT model_id, metric, round(value, 6) FROM opt_pack_vector_objectives_by('vm_demand', 'vm', 'resource', 'amount', 'host_size',
+                                                                   algorithms := ['next_fit', 'best_of'])
+ORDER BY row_order;
+----
+best_of	bins_used	10.0
+best_of	bound	10.0
+best_of	gap	0.0
+best_of	proven_optimal	1.0
+next_fit	bins_used	17.0
+next_fit	bound	10.0
+next_fit	gap	0.411765
+next_fit	proven_optimal	0.0
+
+# ── truck loading: 14 consignments, 1000 kg and 20 m³ ────────────────────────
+#
+# Heavy-and-small and light-and-bulky consignments. The optimum is proven by
+# enumerating all 2^14 = 16384 loads in SQL, never by calling the extension.
+
+statement ok
+CREATE TABLE consignments AS SELECT * FROM (VALUES
+(1, 264, 270, 1), (2, 375, 340, 3), (3, 513, 260, 9), (4, 738, 90, 12), (5, 570, 360, 9),
+(6, 407, 330, 5), (7, 564, 100, 9), (8, 488, 50, 11), (9, 240, 250, 2), (10, 532, 410, 3),
+(11, 479, 300, 8), (12, 439, 360, 9), (13, 578, 50, 10), (14, 469, 60, 10)
+) t(item, value, kg, m3);
+
+statement ok
+CREATE TABLE truck AS SELECT * FROM (VALUES ('kg', 1000.0), ('m3', 20.0)) t(dim, capacity);
+
+statement ok
+CREATE TABLE best_load AS
+SELECT max(v) AS optimum FROM (
+  SELECT mask, list_sum(list(value::DOUBLE ORDER BY item)) AS v, list_sum(list(kg::DOUBLE ORDER BY item)) AS w1,
+         list_sum(list(m3::DOUBLE ORDER BY item)) AS w2
+  FROM range(1, 16384) m(mask), consignments WHERE (mask >> (item - 1)) & 1 = 1 GROUP BY mask)
+WHERE w1 <= 1000 AND w2 <= 20;
+
+query I
+SELECT optimum FROM best_load;
+----
+1677.0
+
+statement ok
+CREATE TABLE truck_lists AS
+SELECT list(value::DOUBLE ORDER BY item) AS v, list([kg, m3]::DOUBLE[] ORDER BY item) AS w, [1000.0, 20.0] AS cap
+FROM consignments;
+
+# exact and best_of reach the enumerated optimum and say so; greedy_dominant
+# (value per largest normalized weight) is at least 10% below it.
+query IIIII
+SELECT opt_knapsack_md_exact(v, w, cap).total_value = optimum,
+       opt_knapsack_md_exact(v, w, cap).guarantee,
+       opt_knapsack_md_best_of(v, w, cap).total_value = optimum,
+       opt_knapsack_md_greedy_dominant(v, w, cap).total_value <= 0.9 * optimum,
+       opt_knapsack_md_greedy_dominant(v, w, cap).total_value
+FROM truck_lists, best_load;
+----
+true	exact	true	true	1102.0
+
+# The heuristic answers carry the LP bound, which is at least the optimum.
+query III
+SELECT r.guarantee, r.bound >= optimum, r.gap > 0 FROM (SELECT opt_knapsack_md_greedy_dominant(v, w, cap) AS r FROM truck_lists), best_load;
+----
+heuristic	true	true
+
+# Feasibility of every member from the long form: the selected weights,
+# summed in item order with list_sum in doubles, within capacity in each dimension.
+statement ok
+CREATE TABLE loaded AS
+FROM opt_knapsack_md_by('(SELECT item, ''kg'' AS dim, value, kg AS amount FROM consignments
+                          UNION ALL SELECT item, ''m3'', value, m3 FROM consignments)',
+                        'item', 'dim', 'value', 'amount', 'truck',
+                        algorithms := ['greedy_dominant', 'greedy_surrogate', 'exact', 'best_of']);
+
+query I
+SELECT count(*) FROM (SELECT model_id, dim, any_value(capacity) AS cap,
+                             coalesce(list_sum(list(weight ORDER BY item) FILTER (WHERE selected)), 0) AS load
+                      FROM loaded GROUP BY ALL) WHERE load > cap;
+----
+0
+
+# Each item is selected (or not) once, consistently across its dimension rows.
+query I
+SELECT count(*) FROM (SELECT model_id, item FROM loaded GROUP BY ALL HAVING count(DISTINCT selected) <> 1 OR count(*) <> 2);
+----
+0
+
+query II
+SELECT model_id, list_sum(list(value ORDER BY item) FILTER (WHERE selected AND dim = 'kg')) = (SELECT optimum FROM best_load)
+FROM loaded GROUP BY model_id ORDER BY model_id;
+----
+best_of	true
+exact	true
+greedy_dominant	false
+greedy_surrogate	false
+
+# ── refused above the limits ────────────────────────────────────────────────
+#
+# 200 items is over both exact members' limits (40 items for vector packing,
+# 100 for the knapsack): refused, every other field NULL. best_of still answers.
+
+query IIIIII
+SELECT r.guarantee, r.bins_used IS NULL, r.assignment IS NULL, r.loads IS NULL, r.bound IS NULL, r.gap IS NULL
+FROM (SELECT opt_pack_vector_exact(list([(i * 37) % 10 + 1, (i * 53) % 7 + 1]::DOUBLE[] ORDER BY i), [20.0, 20.0]) AS r
+      FROM range(200) t(i));
+----
+refused	true	true	true	true	true
+
+query IIIIII
+SELECT r.guarantee, r.selected IS NULL, r.total_value IS NULL, r.total_weight IS NULL, r.bound IS NULL, r.gap IS NULL
+FROM (SELECT opt_knapsack_md_exact(list(((i * 31) % 17 + 1)::DOUBLE ORDER BY i),
+                                   list([(i * 37) % 10 + 1, (i * 53) % 7 + 1]::DOUBLE[] ORDER BY i), [200.0, 150.0]) AS r
+      FROM range(200) t(i));
+----
+refused	true	true	true	true	true
+
+query II
+SELECT r.guarantee <> 'refused', r.bins_used >= r.bound
+FROM (SELECT opt_pack_vector_best_of(list([(i * 37) % 10 + 1, (i * 53) % 7 + 1]::DOUBLE[] ORDER BY i), [20.0, 20.0]) AS r
+      FROM range(200) t(i));
+----
+true	true
+
+query II
+SELECT r.guarantee <> 'refused', r.total_value <= r.bound
+FROM (SELECT opt_knapsack_md_best_of(list(((i * 31) % 17 + 1)::DOUBLE ORDER BY i),
+                                     list([(i * 37) % 10 + 1, (i * 53) % 7 + 1]::DOUBLE[] ORDER BY i), [200.0, 150.0]) AS r
+      FROM range(200) t(i));
+----
+true	true

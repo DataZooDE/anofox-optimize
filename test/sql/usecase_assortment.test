@@ -1,0 +1,333 @@
+# name: test/sql/usecase_assortment.test
+# description: #39 use case — a chilled shelf under two economics; the caller must say which
+# group: [anofox_optimize]
+
+require anofox_optimize
+
+# ══ The instance: 12 chilled SKUs, a shelf of 6 ═════════════════════════════
+#
+# Four Greek yoghurts (GY), four milks (MK) and four premium desserts (PR).
+# Yoghurts and milks sell in volume at a thin margin and substitute within
+# their own aisle (0.2 of a product's demand goes to each sibling); desserts
+# sell little at a fat margin. A shopper who misses yoghurt g takes dessert g
+# 0.3 of the time, one who misses milk g takes it 0.2 of the time, and one who
+# misses dessert g takes yoghurt g 0.1 of the time.
+#
+# The same data answers two opposite questions, and nothing in it says which
+# one a category manager means:
+#   'cannibalize' — the listed products eat each other's demand: shelve a few
+#                   of each aisle, not four near-duplicates;
+#   'recapture'   — the products we DELIST hand their demand to the survivors:
+#                   keep the high-margin sinks that catch it.
+# All C(12, 6) = 924 shelves are scored under both models below, in SQL,
+# independently of the solvers.
+
+statement ok
+CREATE TABLE chilled AS SELECT * FROM (VALUES
+    ('GY1', 1.00, 220.0), ('GY2', 1.10, 200.0), ('GY3', 0.95, 190.0), ('GY4', 1.05, 180.0),
+    ('MK1', 0.50, 320.0), ('MK2', 0.45, 300.0), ('MK3', 0.55, 280.0), ('MK4', 0.50, 260.0),
+    ('PR1', 3.20,  25.0), ('PR2', 3.00,  30.0), ('PR3', 2.80,  35.0), ('PR4', 2.60,  40.0)
+) t(sku, margin, demand);
+
+statement ok
+CREATE TABLE chilled_subst AS
+SELECT from_id, to_id, value FROM (
+    SELECT a.sku AS from_id, b.sku AS to_id, CASE
+        WHEN left(a.sku, 2) = left(b.sku, 2) AND left(a.sku, 2) IN ('GY', 'MK') AND a.sku <> b.sku THEN 0.2
+        WHEN right(a.sku, 1) = right(b.sku, 1) AND left(a.sku, 2) = 'GY' AND left(b.sku, 2) = 'PR' THEN 0.3
+        WHEN right(a.sku, 1) = right(b.sku, 1) AND left(a.sku, 2) = 'MK' AND left(b.sku, 2) = 'PR' THEN 0.2
+        WHEN right(a.sku, 1) = right(b.sku, 1) AND left(a.sku, 2) = 'PR' AND left(b.sku, 2) = 'GY' THEN 0.1
+    END AS value
+    FROM chilled a, chilled b) WHERE value IS NOT NULL;
+
+# Item i (0-based, sku order) and the full substitution matrix v[from][to].
+statement ok
+CREATE TABLE idx AS SELECT (row_number() OVER (ORDER BY sku) - 1)::BIGINT AS i, sku, margin, demand FROM chilled;
+
+statement ok
+CREATE TABLE sv AS
+SELECT a.i AS fi, b.i AS ti, coalesce(x.value, 0.0)::DOUBLE AS v
+FROM idx a CROSS JOIN idx b LEFT JOIN chilled_subst x ON x.from_id = a.sku AND x.to_id = b.sku;
+
+# The scalar inputs: margins, demands and the row-major matrix, in sku order.
+statement ok
+CREATE TABLE inp AS SELECT
+    (SELECT list(margin::DOUBLE ORDER BY i) FROM idx) AS m,
+    (SELECT list(demand::DOUBLE ORDER BY i) FROM idx) AS d,
+    (SELECT list(v ORDER BY fi, ti) FROM sv) AS s;
+
+# Every full shelf, scored under both models: mask bit i = item i listed.
+#   cannibalize: sum over listed i of margin_i * max(0, demand_i - sum over listed j<>i of v[j][i] * demand_j)
+#   recapture:   sum over listed i of margin_i * demand_i
+#              + sum over delisted j, listed i of demand_j * v[j][i] * margin_i
+statement ok
+CREATE TABLE scored AS
+WITH sh AS (SELECT range AS mask FROM range(0, 4096) WHERE bit_count(range) = 6),
+     listed AS (SELECT sh.mask, idx.* FROM sh JOIN idx ON (sh.mask >> idx.i) & 1 = 1),
+     delisted AS (SELECT sh.mask, idx.* FROM sh JOIN idx ON (sh.mask >> idx.i) & 1 = 0),
+     lost AS (SELECT a.mask, a.i, sum(sv.v * b.demand) AS lost
+              FROM listed a JOIN listed b ON a.mask = b.mask AND a.i <> b.i JOIN sv ON sv.fi = b.i AND sv.ti = a.i
+              GROUP BY a.mask, a.i),
+     cann AS (SELECT a.mask, sum(a.margin * greatest(0, a.demand - coalesce(lost.lost, 0))) AS c
+              FROM listed a LEFT JOIN lost ON lost.mask = a.mask AND lost.i = a.i GROUP BY a.mask),
+     recap AS (SELECT mask, sum(x) AS r FROM (
+                  SELECT mask, margin * demand AS x FROM listed
+                  UNION ALL SELECT u.mask, u.demand * sv.v * l.margin
+                  FROM delisted u JOIN listed l ON u.mask = l.mask JOIN sv ON sv.fi = u.i AND sv.ti = l.i)
+               GROUP BY mask)
+SELECT mask, round(c, 6) AS c, round(r, 6) AS r FROM cann JOIN recap USING (mask);
+
+statement ok
+CREATE MACRO shelf(mask) AS (SELECT list(sku ORDER BY i) FROM idx WHERE (mask >> i) & 1 = 1);
+
+statement ok
+CREATE MACRO mask_of(listed) AS list_sum(list_transform(listed, lambda x, k: CASE WHEN x THEN (1::BIGINT << (k - 1)) ELSE 0 END));
+
+query I
+SELECT count(*) FROM scored;
+----
+924
+
+# ══ 1. The two models want different shelves ════════════════════════════════
+
+# Cannibalize: two of each volume aisle and the two desserts nothing sends to.
+query RT
+SELECT c, shelf(mask) FROM scored ORDER BY c DESC LIMIT 2;
+----
+789.8	[GY1, GY2, MK1, MK2, PR3, PR4]
+765.5	[GY1, GY3, MK1, MK3, PR2, PR4]
+
+# Recapture: every dessert, as a sink for the yoghurt and milk we drop.
+query RT
+SELECT r, shelf(mask) FROM scored ORDER BY r DESC LIMIT 2;
+----
+2010.7	[GY4, MK3, PR1, PR2, PR3, PR4]
+2004.9	[GY2, GY4, PR1, PR2, PR3, PR4]
+
+query I
+SELECT arg_max(mask, c) <> arg_max(mask, r) FROM scored;
+----
+true
+
+# ══ 2. The obvious ranking is far from both optima ══════════════════════════
+
+# top_margin lists the six best margin * demand products under either model.
+query TT
+SELECT shelf(mask_of(opt_assortment_top_margin(m, d, s, 6, 'cannibalize').listed)),
+       shelf(mask_of(opt_assortment_top_margin(m, d, s, 6, 'recapture').listed)) FROM inp;
+----
+[GY1, GY2, GY3, GY4, MK1, MK3]	[GY1, GY2, GY3, GY4, MK1, MK3]
+
+# ... and scores at least 15% below each optimum (27.3% and 37.6%).
+query RRII
+SELECT round(opt_assortment_top_margin(m, d, s, 6, 'cannibalize').captured_margin, 6),
+       round(opt_assortment_top_margin(m, d, s, 6, 'recapture').captured_margin, 6),
+       opt_assortment_top_margin(m, d, s, 6, 'cannibalize').captured_margin <= 0.85 * (SELECT max(c) FROM scored),
+       opt_assortment_top_margin(m, d, s, 6, 'recapture').captured_margin <= 0.85 * (SELECT max(r) FROM scored)
+FROM inp;
+----
+574.4	1254.425	true	true
+
+# The certificate does not pretend: no member proves anything about a shelf.
+query TT
+SELECT DISTINCT (opt_assortment_best_of(m, d, s, 6, x)).guarantee, (opt_assortment_best_of(m, d, s, 6, x)).bound::VARCHAR
+FROM inp, (VALUES ('cannibalize'), ('recapture')) t(x);
+----
+heuristic	NULL
+
+# ══ 3. The searching members find each optimum ══════════════════════════════
+
+query RRTT
+SELECT round(opt_assortment_best_of(m, d, s, 6, 'cannibalize').captured_margin, 6),
+       round(opt_assortment_best_of(m, d, s, 6, 'recapture').captured_margin, 6),
+       shelf(mask_of(opt_assortment_best_of(m, d, s, 6, 'cannibalize').listed)),
+       shelf(mask_of(opt_assortment_best_of(m, d, s, 6, 'recapture').listed))
+FROM inp;
+----
+789.8	2010.7	[GY1, GY2, MK1, MK2, PR3, PR4]	[GY4, MK3, PR1, PR2, PR3, PR4]
+
+# Every member's captured_margin is the enumerated score of the shelf it returns, under the model it was given.
+query I
+WITH runs AS (
+    SELECT x, opt_assortment_top_margin(m, d, s, 6, x) AS r FROM inp, (VALUES ('cannibalize'), ('recapture')) t(x)
+    UNION ALL SELECT x, opt_assortment_greedy_marginal(m, d, s, 6, x) FROM inp, (VALUES ('cannibalize'), ('recapture')) t(x)
+    UNION ALL SELECT x, opt_assortment_local_search(m, d, s, 6, x) FROM inp, (VALUES ('cannibalize'), ('recapture')) t(x)
+    UNION ALL SELECT x, opt_assortment_best_of(m, d, s, 6, x) FROM inp, (VALUES ('cannibalize'), ('recapture')) t(x))
+SELECT count(*) FROM runs JOIN scored ON scored.mask = mask_of(runs.r.listed)
+WHERE abs(round(runs.r.captured_margin, 6) - CASE WHEN x = 'cannibalize' THEN scored.c ELSE scored.r END) > 1e-6
+   OR runs.r.demand_on_delist <> x;
+----
+0
+
+# ══ 4. The wrong model is worse than not optimizing at all ══════════════════
+#
+# AGENTS.md records it: a search that optimized one economics while being
+# scored on the other converged BELOW the trivial top-(margin*demand) shelf.
+# Here: the shelf best_of picks for 'recapture', judged as cannibalization,
+# captures 508.8 — less than top_margin's 574.4.
+
+query RRI
+WITH picked AS (SELECT mask_of(opt_assortment_best_of(m, d, s, 6, 'recapture').listed) AS mask,
+                       opt_assortment_top_margin(m, d, s, 6, 'cannibalize').captured_margin AS top FROM inp)
+SELECT scored.c, round(top, 6), scored.c < top FROM picked JOIN scored USING (mask);
+----
+508.8	574.4	true
+
+# The other direction: the cannibalization shelf, judged as recapture, leaves 10.8% on the table.
+query RI
+WITH picked AS (SELECT mask_of(opt_assortment_best_of(m, d, s, 6, 'cannibalize').listed) AS mask FROM inp)
+SELECT scored.r, scored.r < (SELECT max(r) FROM scored) FROM picked JOIN scored USING (mask);
+----
+1792.8	true
+
+# ══ 5. So the caller must say which ═════════════════════════════════════════
+
+# The scalar takes demand_on_delist as its required fifth argument and echoes it.
+query TT
+SELECT opt_assortment_best_of(m, d, s, 6, 'cannibalize').demand_on_delist,
+       opt_assortment_best_of(m, d, s, 6, 'RECAPTURE').demand_on_delist FROM inp;
+----
+cannibalize	recapture
+
+statement error
+SELECT opt_assortment_best_of(m, d, s, 6, 'cannibalise') FROM inp;
+----
+<REGEX>:.*demand_on_delist must be 'cannibalize' or 'recapture'.*'cannibalise'.*
+
+statement error
+SELECT opt_assortment_best_of(m, d, s, 6) FROM inp;
+----
+
+# The producer takes it by name, has no default, and echoes it on every row.
+query TII
+SELECT demand_on_delist, count(*), count(*) FILTER (listed)
+FROM opt_assortment_by('chilled', 'sku', 'margin', 'demand', 'chilled_subst', 6, demand_on_delist := 'recapture')
+GROUP BY ALL;
+----
+recapture	12	6
+
+query T
+SELECT list(item ORDER BY item) FILTER (listed)
+FROM opt_assortment_by('chilled', 'sku', 'margin', 'demand', 'chilled_subst', 6, demand_on_delist := 'cannibalize');
+----
+[GY1, GY2, MK1, MK2, PR3, PR4]
+
+query R
+SELECT round(value, 6) FROM opt_assortment_objectives_by('chilled', 'sku', 'margin', 'demand', 'chilled_subst', 6,
+                                                         demand_on_delist := 'recapture')
+WHERE metric = 'captured_margin';
+----
+2010.7
+
+statement error
+SELECT * FROM opt_assortment_by('chilled', 'sku', 'margin', 'demand', 'chilled_subst', 6);
+----
+<REGEX>:.*assortment_by: demand_on_delist is required.*
+
+statement error
+SELECT * FROM opt_assortment_by('chilled', 'sku', 'margin', 'demand', 'chilled_subst', 6, demand_on_delist := 'cannibalise');
+----
+<REGEX>:.*demand_on_delist must be 'cannibalize' or 'recapture'.*'cannibalise'.*
+
+# The two-family split is gone, under both names.
+query I
+SELECT count(*) FROM duckdb_functions() WHERE function_name LIKE '%assortment\_recapture%' ESCAPE '\';
+----
+0
+
+# ══ 6. The other silent mis-pick: sequencing jobs that have due dates ═══════
+#
+# sequence_by minimizes total setup and nothing else. Handed jobs with a due
+# date it would happily return a run order that makes them late, so it
+# refuses data with a due, due_date or deadline column (any case) and names
+# the family that does respect due dates.
+
+statement ok
+CREATE TABLE fills AS SELECT * FROM (VALUES
+    ('vanilla', DATE '2026-12-07'), ('strawberry', DATE '2026-12-06'), ('chocolate', DATE '2026-12-08')) t(flavour, "Due_Date");
+
+statement ok
+CREATE TABLE washdowns AS SELECT * FROM (VALUES
+    ('vanilla', 'strawberry', 1.0), ('strawberry', 'vanilla', 4.0), ('vanilla', 'chocolate', 1.0),
+    ('chocolate', 'vanilla', 6.0), ('strawberry', 'chocolate', 1.0), ('chocolate', 'strawberry', 6.0)) t(from_id, to_id, value);
+
+statement error
+SELECT * FROM opt_sequence_by('fills', 'flavour', 'washdowns');
+----
+<REGEX>:.*sequence_by: data has a due-date column 'Due_Date'.*schedule_by.*ignore_due := true.*
+
+statement error
+SELECT * FROM opt_sequence_objectives_by('(SELECT flavour, 1 AS DEADLINE FROM fills)', 'flavour', 'washdowns');
+----
+<REGEX>:.*sequence_by: data has a due-date column 'DEADLINE'.*schedule_by.*
+
+statement error
+SELECT * FROM anofox_optimize_sequence_by('(SELECT flavour, 1 AS due FROM fills)', 'flavour', 'washdowns');
+----
+<REGEX>:.*schedule_by.*
+
+# ignore_due := true says the caller knows: the cheapest washdown order, light to dark.
+query IT
+SELECT position, item FROM opt_sequence_by('fills', 'flavour', 'washdowns', ignore_due := true,
+                                           algorithms := ['best_of']) ORDER BY position;
+----
+1	vanilla
+2	strawberry
+3	chocolate
+
+query R
+SELECT value FROM opt_sequence_objectives_by('fills', 'flavour', 'washdowns', ignore_due := true)
+WHERE metric = 'total_setup';
+----
+2.0
+
+# A column that merely contains the word is not a due date.
+query I
+SELECT count(*) FROM opt_sequence_by('(SELECT flavour, 1 AS overdue_note FROM fills)', 'flavour', 'washdowns');
+----
+3
+
+# ══ 7. The catalog says what each function needs and assumes ════════════════
+
+# Every producer of these families carries anofox.requires and anofox.assumes ...
+query II
+SELECT count(*), count(*) FILTER (coalesce(tags['anofox.requires'], '') <> '' AND coalesce(tags['anofox.assumes'], '') <> '')
+FROM duckdb_functions()
+WHERE tags['anofox.contract'] = '2'
+  AND regexp_matches(function_name, '^(anofox_optimize|opt)_(pack|wave|schedule|knapsack|sequence|assortment|portfolio)_(objectives_)?by$');
+----
+28	28
+
+# ... and so does every scalar member of these families, under both names.
+query II
+WITH members AS (
+    SELECT p || f || '_' || alg AS name FROM (VALUES ('anofox_optimize_'), ('opt_')) q(p), (VALUES
+        ('pack', ['best_fit_decreasing', 'best_of', 'bin_completion', 'first_fit_decreasing', 'local_search',
+                  'next_fit', 'worst_fit_decreasing']),
+        ('wave', ['as_given', 'best_of', 'fewest_waves', 'priority_density', 'priority_first']),
+        ('schedule', ['atcs', 'best_of', 'edd', 'exact', 'local_search', 'wspt']),
+        ('knapsack', ['best_of', 'exact', 'greedy_ratio', 'greedy_value']),
+        ('sequence', ['as_given', 'best_of', 'nearest_neighbour', 'two_opt']),
+        ('assortment', ['best_of', 'greedy_marginal', 'local_search', 'top_margin']),
+        ('portfolio', ['best_of', 'greedy_sharpe', 'top_return', 'top_return_optimized'])) t(f, a),
+    unnest(a) u(alg))
+SELECT count(*), count(*) FILTER (coalesce(tags['anofox.requires'], '') <> '' AND coalesce(tags['anofox.assumes'], '') <> '')
+FROM members JOIN duckdb_functions() ON function_name = name;
+----
+68	68
+
+# The assortment tags name the argument; the sequence tags name what it ignores.
+query II
+SELECT contains(tags['anofox.requires'], 'demand_on_delist'), contains(tags['anofox.assumes'], 'cannibalize')
+FROM duckdb_functions() WHERE function_name IN ('opt_assortment_by', 'opt_assortment_best_of', 'anofox_optimize_assortment_top_margin');
+----
+true	true
+true	true
+true	true
+
+query I
+SELECT count(*) FROM duckdb_functions()
+WHERE function_name IN ('opt_sequence_by', 'opt_sequence_objectives_by', 'opt_sequence_two_opt')
+  AND contains(tags['anofox.assumes'], 'due');
+----
+3

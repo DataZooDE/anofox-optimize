@@ -7,16 +7,18 @@ description: >
   `opt_matrix_from_triples`, the (n+1)×(n+1) scheduling setup matrix with its
   virtual start, substitution and covariance matrices, pairs tables for the
   `*_by` long forms, per-group (per warehouse / per machine) instances, types
-  and the inputs that are rejected. Use when preparing changeover, setup,
-  substitution or covariance data, when results come back attached to the
-  wrong rows, or when a solver raises about matrix size, ids or values.
-version: 2026.11.23
+  the multi-table inputs of lot sizing (demand, items, usage, capacity, BOM,
+  scenarios) and allocation (supply, demand, lanes), and the inputs that are
+  rejected. Use when preparing changeover, setup, substitution or covariance
+  data, when results come back attached to the wrong rows, or when a solver
+  raises about matrix size, ids or values.
+version: 2026.12.05
 user-invocable: false
 ---
 
 # Anofox Optimize — Data Prep
 
-**Extension:** `anofox_optimize` v2026.11.23 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.05 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 The solvers are scalar functions over lists: they know positions, not your
 keys. Every mistake worth worrying about happens at the boundary between rows
@@ -144,12 +146,12 @@ own item ids, not positions:
 | Argument | Used by | Notes |
 |---|---|---|
 | `setup_data` | `schedule_by`, `sequence_by` | `from_id NULL` in `schedule_by`: the setup before the first job |
-| `substitution_data` | `assortment_by`, `assortment_recapture_by` | from = loses demand, to = gains it |
+| `substitution_data` | `assortment_by` | from = loses demand, to = gains it |
 | `covariance_data` | `portfolio_by` | a pair given once counts both ways; given both ways the two values must agree |
 
 A missing pair is 0 and a duplicate pair raises. Item ids must be unique within
-a group for `schedule_by`, `sequence_by`, `knapsack_by`, `assortment_by`,
-`assortment_recapture_by` and `portfolio_by`. `pack_by` and `wave_by` accept
+a group for `schedule_by`, `sequence_by`, `knapsack_by`, `assortment_by`
+and `portfolio_by`. `pack_by` and `wave_by` accept
 repeated ids, but then a result row cannot be joined back to one source row:
 when you will join back, pass a unique key as the item column (a primary key,
 or `row_number() OVER (ORDER BY …)` in a `'(SELECT …)'` data string).
@@ -166,6 +168,80 @@ SELECT CASE WHEN from_job = 0 THEN NULL ELSE from_job END AS from_id,
 FROM schedule_setups;
 SELECT count(*) FILTER (WHERE from_id IS NULL) AS first_job_setups FROM my_changeovers;
 ```
+
+### `mckp_by`: one row per option
+
+`opt_mckp_by(data, unit_col, option_col, value_col, cost_col, budget := …)`
+takes one row per (unit, option), and a pair may appear once per group. Wide
+cost columns are the natural shape: `cost_col := ['cash', 'heads']` with
+`budget := [90, 6]`, in the same order. Options are taken in (unit, option)
+order and their costs summed in that order. Costs must be `>= 0`, values
+finite; add a `none` row (value 0, costs 0) for every unit that may do nothing.
+
+```sql
+-- a do-nothing option for every warehouse that lacks one
+SELECT count(*) AS warehouses_without_none
+FROM (SELECT warehouse FROM levers GROUP BY warehouse HAVING count(*) FILTER (WHERE lever = 'none') = 0);
+```
+
+### Lot sizing tables — `lotsize_by`
+
+`opt_lotsize_by(demand_data, items_data, usage_data, capacity_data [, bom_data, scenario_col, backlog_cost, algorithms])`
+reads fixed column names:
+
+| table | columns |
+|---|---|
+| `demand_data` | `item, period, qty` (+ the `scenario_col` column); a missing row is 0 |
+| `items_data` | `item, holding_cost, setup_cost`, optional `setup_time, min_lot, max_lot, lot_multiple, initial_inventory, backlog_cost` |
+| `usage_data` | `item, resource, time_per_unit` |
+| `capacity_data` | `resource, period, available`: a row for every resource and period, a missing one raises |
+| `bom_data` | `parent_material_id, child_material_id, quantity_per` (anofox-similarity's shape; a cycle raises) |
+
+Items are ordered by id and periods by value. A missing capacity is never read
+as 0: give 0 explicitly for a resource that is down.
+
+```sql
+-- every resource needs a capacity row in every period: find the gaps before solving
+SELECT u.resource, d.period FROM (SELECT DISTINCT resource FROM lot_usage) u
+CROSS JOIN (SELECT DISTINCT period FROM lot_demand) d
+ANTI JOIN lot_capacity c ON c.resource = u.resource AND c.period = d.period;
+```
+
+### Allocation (`transport_by`): ids, not pairs
+
+`opt_transport_by` takes three tables with fixed column names —
+`supply_data(source, qty)`, `demand_data(sink, qty, priority)`,
+`lanes_data(source, sink, unit_cost)` — rename with a `'(SELECT … AS source …)'`
+string. Ids are unique per table (a repeat raises), a lane naming an unknown
+source or sink raises, and a (source, sink) pair appears once. `priority` is
+required even for `'min_cost'` (pass `1.0 AS priority`). The scalar takes
+`lane_source`/`lane_sink` as **1-based positions** into the supply and demand
+lists, so build all five lists in the same id order.
+
+```sql
+SELECT count(*) AS lanes, count(DISTINCT source) AS plants
+FROM opt_transport_by('(SELECT source, qty FROM brake_plants)',
+                      '(SELECT sink, qty, 1.0 AS priority FROM brake_customers)',
+                      'brake_freight');
+```
+
+### Several dimensions: one row per item and dimension
+
+`opt_knapsack_md_by` and `opt_pack_vector_by` take long-form data — one row per
+item and dimension — and a capacity table with the fixed columns
+`(dim, capacity)`, one row per dimension, shared by every group. A wide table
+becomes long with `unnest`:
+
+```sql
+SELECT vm, unnest(['cpu', 'ram']) AS resource, unnest([cpu, ram]) AS amount
+FROM (VALUES (1, 14.0, 16.0), (2, 4.0, 72.0)) AS t(vm, cpu, ram);
+```
+
+Every item needs a row for every dimension (write 0 where it uses none). A
+missing row, a dimension absent from the capacity table, a repeated
+(item, dimension) and — for the knapsack — a value that differs between an
+item's rows each raise. Dimensions are ordered by `dim`, so the scalar's lists
+are `[item][dim]` in that order.
 
 ## Types
 

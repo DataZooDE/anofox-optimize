@@ -14,10 +14,12 @@ families rather than a knapsack with clever inputs.
 another, so the choice of what to keep changes what each kept product earns.
 
 There are **two** genuinely different real decisions with this shape, and
-they are close to opposites. They take identical arguments and return
-identical structs, so nothing in your data reveals which one you meant.
+they are close to opposites. They take identical data, so nothing in your
+data reveals which one you meant: you name it with the required argument
+`demand_on_delist`, `'cannibalize'` or `'recapture'`. It has no default, and
+the result echoes it.
 
-### Cannibalisation (`assortment_*`)
+### Cannibalize (`demand_on_delist := 'cannibalize'`)
 
 Each listed product earns `margin × (base_demand − demand taken by the other
 LISTED products)`.
@@ -30,7 +32,7 @@ The decision this models: *we have shelf space; stocking near-duplicates
 wastes it.* Listing two similar products means each erodes the other, so a
 good assortment spreads across distinct demand.
 
-### Recapture (`assortment_recapture_*`)
+### Recapture (`demand_on_delist := 'recapture'`)
 
 Each listed product keeps its own `margin × demand` **in full**, and
 additionally earns the demand handed to it by **delisted** products, valued at
@@ -44,39 +46,46 @@ value(S) = Σ_{i∈S} margin_i · demand_i
 The decision this models: *we must drop products; which survivors soak up the
 orphaned demand most profitably.* Here a listed product is worth **more** when
 the products it substitutes for are dropped — the exact inverse of
-cannibalisation, where listed neighbours are a liability.
+cannibalization, where listed neighbours are a liability.
 
-A consequence worth internalising: under recapture, a **high-margin,
+A consequence worth internalizing: under recapture, a **high-margin,
 low-demand** product can be worth a slot purely as a recapture sink. No
 `margin × demand` ranking will ever select it.
 
 ### Why this distinction is in the library at all
 
-It was found by measurement, not review. A search using the cannibalisation
-family against a recapture objective converged to **1433** on a 14-product
+It was found by measurement, not review. A search using the cannibalization
+model against a recapture objective converged to **1433** on a 14-product
 instance where a trivial top-margin ranking scored **1741** and the optimum
-was **3888**. Optimising one objective while being scored on the other is
-worse than not optimising at all.
+was **3888**. Optimizing one objective while being scored on the other is
+worse than not optimizing at all.
 
-Both are legitimate, so the fix was to add the missing family rather than
-change the old one, and to make every description state its model in full and
-name the sibling family as the alternative.
+Both are legitimate. The first fix added recapture as a second family with an
+identical signature and made every description state its model; a live search
+still called the wrong family in 6 of 6 runs. So the two are now one family
+whose economics is a required argument: a call that does not say which model
+it means does not run. `test/sql/usecase_assortment.test` checks the effect on
+a 12-product chilled shelf, enumerating all 924 six-product shelves: the
+optima differ (789.8 and 2010.7), `top_margin` is 27% and 38% short of them,
+and the recapture-optimal shelf scored as cannibalization (508.8) falls below
+`top_margin` (574.4).
 
-### The members (both families)
+### The members (both models)
 
 **`top_margin`** — rank by standalone `margin × demand`, take the top k.
 Ignores interaction entirely. The naive baseline.
 
 **`greedy_marginal`** — add products one at a time, each time taking whichever
 raises the *total* objective most given what is already chosen. Stops early
-when nothing helps, even below the limit — under cannibalisation, listing a
-pure cannibaliser loses money.
+when nothing helps, even below the limit — under cannibalization, listing a
+pure cannibalizer loses money.
 
 **`local_search`** — greedy, then swap a listed product for an unlisted one
 while that improves the objective. Escapes the ordering greedy locked itself
 into.
 
-**`best_of`** — all of the above.
+**`best_of`** — all of the above. None of them enumerates or bounds, so
+the guarantee is always `heuristic`.
 
 ## Portfolio (`portfolio_*`)
 
@@ -126,8 +135,8 @@ by return gives Sharpe 0.74; the optimal five-asset set gives 5.33.
 
 | Situation | Function |
 |---|---|
-| Stocking decision, products cannibalise | `assortment_best_of` |
-| Delisting decision, demand flows to survivors | `assortment_recapture_best_of` |
+| Stocking decision, products cannibalize | `assortment_best_of(…, 'cannibalize')` |
+| Delisting decision, demand flows to survivors | `assortment_best_of(…, 'recapture')` |
 | Asset selection with a holding limit | `portfolio_best_of` |
 | Showing what ranking-by-return costs | `portfolio_top_return` |
 | Separating "wrong assets" from "wrong weights" | compare `top_return` with `top_return_optimized` |
