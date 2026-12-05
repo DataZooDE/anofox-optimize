@@ -71,7 +71,15 @@ if(EMSCRIPTEN)
     # call only: DuckDB's own targets keep the toolchain's value.
     set(CMAKE_SYSTEM_PROCESSOR wasm32)
 endif()
+# HiGHS probes for Fortran and C# compilers to build optional interfaces we do
+# not use. On the Windows runners it finds MinGW's gfortran, whose test link
+# fails with MSVC flags ("cannot find /machine:x64") and aborts the configure.
+# A defined-but-false compiler makes check_language() skip the probe.
+set(CMAKE_Fortran_COMPILER OFF)
+set(CMAKE_CSharp_COMPILER OFF)
 add_subdirectory(third_party/highs EXCLUDE_FROM_ALL)
+unset(CMAKE_Fortran_COMPILER)
+unset(CMAKE_CSharp_COMPILER)
 set(CMAKE_SYSTEM_PROCESSOR ${_ANOFOX_SAVED_PROCESSOR})
 set(BUILD_SHARED_LIBS ${_ANOFOX_SAVED_BUILD_SHARED_LIBS})
 set(BUILD_TESTING ${BUILD_TESTING_SAVED})
