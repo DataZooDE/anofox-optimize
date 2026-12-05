@@ -1,5 +1,5 @@
 # name: test/sql/selection.test
-# description: assortment selection — cannibalisation AND recapture economics
+# description: assortment selection — one family, two economics: demand_on_delist 'cannibalize' or 'recapture'
 # group: [anofox_optimize]
 
 require anofox_optimize
@@ -17,24 +17,24 @@ CREATE TABLE a AS SELECT [5.0, 4.9]::DOUBLE[] AS m,
 # which stops early. If no member beats top-margin the family is
 # decorative.
 query I
-SELECT opt_assortment_greedy_marginal(m,d,s,k).captured_margin
-       > opt_assortment_top_margin(m,d,s,k).captured_margin FROM a;
+SELECT opt_assortment_greedy_marginal(m,d,s,k, 'cannibalize').captured_margin
+       > opt_assortment_top_margin(m,d,s,k, 'cannibalize').captured_margin FROM a;
 ----
 true
 
 # The marginal rule declines to fill the shelf when filling it loses money.
 query I
-SELECT list_count(list_filter(opt_assortment_greedy_marginal(m,d,s,k).listed, lambda x: x)) FROM a;
+SELECT list_count(list_filter(opt_assortment_greedy_marginal(m,d,s,k, 'cannibalize').listed, lambda x: x)) FROM a;
 ----
 1
 
 # Every member returns one boolean per product and never exceeds the shelf.
 query I
 SELECT count(*) FROM (
-  SELECT opt_assortment_top_margin(m,d,s,k) r, m, k FROM a
-  UNION ALL SELECT opt_assortment_greedy_marginal(m,d,s,k), m, k FROM a
-  UNION ALL SELECT opt_assortment_local_search(m,d,s,k), m, k FROM a
-  UNION ALL SELECT opt_assortment_best_of(m,d,s,k), m, k FROM a
+  SELECT opt_assortment_top_margin(m,d,s,k, 'cannibalize') r, m, k FROM a
+  UNION ALL SELECT opt_assortment_greedy_marginal(m,d,s,k, 'cannibalize'), m, k FROM a
+  UNION ALL SELECT opt_assortment_local_search(m,d,s,k, 'cannibalize'), m, k FROM a
+  UNION ALL SELECT opt_assortment_best_of(m,d,s,k, 'cannibalize'), m, k FROM a
 ) WHERE len(r.listed) <> len(m)
    OR list_count(list_filter(r.listed, lambda x: x)) > k;
 ----
@@ -44,21 +44,23 @@ SELECT count(*) FROM (
 # that double-counted shared demand would win an optimising search.
 query I
 SELECT count(*) FROM (
-  SELECT opt_assortment_best_of(m,d,s,k).captured_margin cm, m, d FROM a
+  SELECT opt_assortment_best_of(m,d,s,k, 'cannibalize').captured_margin cm, m, d FROM a
 ) WHERE cm > list_sum([m[1]*d[1], m[2]*d[2]]);
 ----
 0
 
 # A substitution fraction outside [0,1] would create or destroy demand.
 statement error
-SELECT opt_assortment_top_margin([1.0]::DOUBLE[], [1.0]::DOUBLE[], [1.5]::DOUBLE[], 1);
+SELECT opt_assortment_top_margin([1.0]::DOUBLE[], [1.0]::DOUBLE[], [1.5]::DOUBLE[], 1, 'cannibalize');
 ----
 must be in [0,1]
 
 # --------------------------------------------------------------- recapture --
-# The recapture family exists because the cannibalisation family answers a
+# demand_on_delist := 'recapture' exists because 'cannibalize' answers a
 # DIFFERENT question, and a caller who picks the wrong one gets a confidently
 # wrong shelf. These pin the difference so neither can drift into the other.
+# (Until #39 these were two families, assortment_* and assortment_recapture_*,
+# with identical signatures: nothing forced the caller to say which.)
 
 statement ok
 CREATE TABLE r AS SELECT
@@ -75,58 +77,103 @@ CREATE TABLE r AS SELECT
 # of size <= 5 in an independent script: 3888.0690, listing products
 # [2,11,12,13,14] (1-based).
 query I
-SELECT round(opt_assortment_recapture_best_of(m,d,s,k).captured_margin, 4) FROM r;
+SELECT round(opt_assortment_best_of(m,d,s,k, 'recapture').captured_margin, 4) FROM r;
 ----
 3888.0691
 
 query I
-SELECT opt_assortment_recapture_best_of(m,d,s,k).listed FROM r;
+SELECT opt_assortment_best_of(m,d,s,k, 'recapture').listed FROM r;
 ----
 [false, true, false, false, false, false, false, false, false, false, true, true, true, true]
 
 # The naive rule must be BEATEN, not tied — otherwise this fixture cannot
 # tell the family from a ranking. Independent script: naive = 1741.5025.
 query I
-SELECT opt_assortment_recapture_best_of(m,d,s,k).captured_margin
-       > opt_assortment_recapture_top_margin(m,d,s,k).captured_margin FROM r;
+SELECT opt_assortment_best_of(m,d,s,k, 'recapture').captured_margin
+       > opt_assortment_top_margin(m,d,s,k, 'recapture').captured_margin FROM r;
 ----
 true
 
-# The regression this family was built for: the cannibalisation family scores
+# The regression this model was built for: the cannibalization model scores
 # the SAME shelf far lower, because it models the opposite economics. Using it
 # on a delisting problem cost 63% of the achievable margin in a live search.
 query I
-SELECT opt_assortment_recapture_best_of(m,d,s,k).captured_margin
-       > opt_assortment_best_of(m,d,s,k).captured_margin FROM r;
+SELECT opt_assortment_best_of(m,d,s,k, 'recapture').captured_margin
+       > opt_assortment_best_of(m,d,s,k, 'cannibalize').captured_margin FROM r;
 ----
 true
 
-# The two families must not silently agree — if they ever return the same
+# The two models must not silently agree — if they ever return the same
 # shelf on this instance, one of them has drifted.
 query I
-SELECT opt_assortment_recapture_best_of(m,d,s,k).listed
-       != opt_assortment_best_of(m,d,s,k).listed FROM r;
+SELECT opt_assortment_best_of(m,d,s,k, 'recapture').listed
+       != opt_assortment_best_of(m,d,s,k, 'cannibalize').listed FROM r;
 ----
 true
 
 # Spread within the family: a search needs the members to disagree.
 query I
 SELECT count(DISTINCT captured_margin) > 1 FROM (
-  SELECT opt_assortment_recapture_top_margin(m,d,s,k).captured_margin AS captured_margin FROM r
-  UNION ALL SELECT opt_assortment_recapture_greedy_marginal(m,d,s,k).captured_margin FROM r
-  UNION ALL SELECT opt_assortment_recapture_local_search(m,d,s,k).captured_margin FROM r
+  SELECT opt_assortment_top_margin(m,d,s,k, 'recapture').captured_margin AS captured_margin FROM r
+  UNION ALL SELECT opt_assortment_greedy_marginal(m,d,s,k, 'recapture').captured_margin FROM r
+  UNION ALL SELECT opt_assortment_local_search(m,d,s,k, 'recapture').captured_margin FROM r
 );
 ----
 true
 
 # Never exceeds the shelf limit.
 query I
-SELECT list_count(list_filter(opt_assortment_recapture_best_of(m,d,s,k).listed, lambda x: x)) <= k FROM r;
+SELECT list_count(list_filter(opt_assortment_best_of(m,d,s,k, 'recapture').listed, lambda x: x)) <= k FROM r;
 ----
 true
 
 # An empty shelf recaptures nothing — delisted demand needs a listed sink.
 query I
-SELECT opt_assortment_recapture_best_of(m,d,s,0).captured_margin FROM r;
+SELECT opt_assortment_best_of(m,d,s,0, 'recapture').captured_margin FROM r;
 ----
 0.0
+
+# -------------------------------------------------------- the model argument --
+# demand_on_delist is required and has no default: the data cannot say which
+# economics a caller means (AGENTS.md). The value is echoed in the result.
+query TT
+SELECT opt_assortment_best_of(m,d,s,k,'cannibalize').demand_on_delist,
+       opt_assortment_best_of(m,d,s,k,'recapture').demand_on_delist FROM r;
+----
+cannibalize	recapture
+
+# Case and surrounding blanks are forgiven; the echo is the canonical spelling.
+query T
+SELECT opt_assortment_top_margin([1.0], [1.0], [0.0], 1, ' Recapture ').demand_on_delist;
+----
+recapture
+
+# British spelling is an error that names the accepted value.
+statement error
+SELECT opt_assortment_best_of([1.0], [1.0], [0.0], 1, 'cannibalise');
+----
+<REGEX>:.*demand_on_delist must be 'cannibalize' or 'recapture'.*'cannibalise'.*
+
+statement error
+SELECT opt_assortment_best_of([1.0], [1.0], [0.0], 1, 'substitute');
+----
+<REGEX>:.*demand_on_delist must be 'cannibalize' or 'recapture'.*
+
+statement error
+SELECT opt_assortment_best_of([1.0], [1.0], [0.0], 1, NULL::VARCHAR);
+----
+<REGEX>:.*demand_on_delist.*NULL.*
+
+# The old four-argument call no longer binds, and the recapture family is gone.
+statement error
+SELECT opt_assortment_best_of([1.0], [1.0], [0.0], 1);
+----
+
+statement error
+SELECT opt_assortment_recapture_best_of([1.0], [1.0], [0.0], 1);
+----
+
+query I
+SELECT count(*) FROM duckdb_functions() WHERE function_name LIKE '%assortment\_recapture%' ESCAPE '\';
+----
+0

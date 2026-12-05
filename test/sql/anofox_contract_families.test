@@ -88,30 +88,41 @@ gap	DOUBLE
 row_order	BIGINT
 
 query TT
-SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2));
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2, demand_on_delist := 'cannibalize'));
 ----
 model_id	VARCHAR
 item	INTEGER
 margin	DOUBLE
 demand	DOUBLE
 listed	BOOLEAN
+demand_on_delist	VARCHAR
 guarantee	VARCHAR
 bound	DOUBLE
 gap	DOUBLE
 row_order	BIGINT
 
 query TT
-SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM opt_assortment_recapture_by('prods', 'sku', 'margin', 'demand', 'subst', 2));
+# The economics is an argument, not a family: the long form echoes it on every row.
+query T
+SELECT DISTINCT demand_on_delist FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2, demand_on_delist := ' Recapture ');
 ----
-model_id	VARCHAR
-item	INTEGER
-margin	DOUBLE
-demand	DOUBLE
-listed	BOOLEAN
-guarantee	VARCHAR
-bound	DOUBLE
-gap	DOUBLE
-row_order	BIGINT
+recapture
+
+# It has no default: the data cannot say which economics the caller means (AGENTS.md).
+statement error
+SELECT * FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2);
+----
+<REGEX>:.*assortment_by: demand_on_delist is required.*'cannibalize'.*'recapture'.*
+
+statement error
+SELECT * FROM opt_assortment_objectives_by('prods', 'sku', 'margin', 'demand', 'subst', 2, demand_on_delist := 'cannibalise');
+----
+<REGEX>:.*demand_on_delist must be 'cannibalize' or 'recapture'.*'cannibalise'.*
+
+# The recapture family is gone; its producers with it.
+statement error
+SELECT * FROM opt_assortment_recapture_by('prods', 'sku', 'margin', 'demand', 'subst', 2);
+----
 
 query TT
 SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM opt_portfolio_by('assets', 'ticker', 'ret', 'cov', 2, 0.6));
@@ -274,9 +285,10 @@ g1	14.577	21.934	40.239
 # Listing 1 and 3: 1 keeps 90 of its 100 (0.1 moves to 3), 3 keeps 40 of its 50 (0.2 moves to 1):
 # 5 · 90 + 3 · 40 = 570.
 query TITR
-SELECT model_id, item, listed, (SELECT value FROM opt_assortment_objectives_by('prods', 'sku', 'margin', 'demand', 'subst', 2)
+SELECT model_id, item, listed, (SELECT value FROM opt_assortment_objectives_by('prods', 'sku', 'margin', 'demand', 'subst', 2,
+                                                                               demand_on_delist := 'cannibalize')
                                 WHERE metric = 'captured_margin')
-FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2) ORDER BY item;
+FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2, demand_on_delist := 'cannibalize') ORDER BY item;
 ----
 best_of	1	true	570.0
 best_of	2	false	570.0
@@ -284,22 +296,22 @@ best_of	3	true	570.0
 
 query I
 WITH m AS (SELECT opt_matrix_from_triples(list(from_id), list(to_id), list(frac), 16, 0) AS s FROM many_pairs WHERE from_id <> to_id),
-     r AS (SELECT opt_assortment_recapture_local_search((SELECT list(margin ORDER BY item) FROM many),
-                                                        (SELECT list(demand ORDER BY item) FROM many), (FROM m), 5) AS r)
-SELECT (SELECT list(listed ORDER BY item) FROM opt_assortment_recapture_by('many', 'item', 'margin', 'demand',
+     r AS (SELECT opt_assortment_local_search((SELECT list(margin ORDER BY item) FROM many),
+                                              (SELECT list(demand ORDER BY item) FROM many), (FROM m), 5, 'recapture') AS r)
+SELECT (SELECT list(listed ORDER BY item) FROM opt_assortment_by('many', 'item', 'margin', 'demand',
             '(SELECT from_id, to_id, frac AS value FROM many_pairs WHERE from_id <> to_id)', 5,
-            algorithms := ['local_search'])) = (SELECT r.listed FROM r);
+            demand_on_delist := 'recapture', algorithms := ['local_search'])) = (SELECT r.listed FROM r);
 ----
 true
 
 query I
 WITH l AS (FROM opt_assortment_by('many', 'item', 'margin', 'demand',
                                   '(SELECT from_id, to_id, frac AS value FROM many_pairs WHERE from_id <> to_id)', 3,
-                                  group_col := 'my group',
+                                  group_col := 'my group', demand_on_delist := 'cannibalize',
                                   algorithms := ['best_of', 'greedy_marginal', 'local_search', 'top_margin'])),
      o AS (PIVOT (FROM opt_assortment_objectives_by('many', 'item', 'margin', 'demand',
                                   '(SELECT from_id, to_id, frac AS value FROM many_pairs WHERE from_id <> to_id)', 3,
-                                  group_col := 'my group',
+                                  group_col := 'my group', demand_on_delist := 'cannibalize',
                                   algorithms := ['best_of', 'greedy_marginal', 'local_search', 'top_margin']))
            ON metric USING any_value(value) GROUP BY "my group", model_id),
      per AS (SELECT "my group", model_id, count(*) FILTER (listed) AS n FROM l GROUP BY ALL)
@@ -311,11 +323,11 @@ SELECT count(*) FROM per JOIN o USING ("my group", model_id) WHERE n <> o.items_
 query II
 WITH c AS (FROM opt_assortment_by('many', 'item', 'margin', 'demand',
                                   '(SELECT from_id, to_id, frac AS value FROM many_pairs WHERE from_id <> to_id)', 3,
-                                  group_col := 'my group',
+                                  group_col := 'my group', demand_on_delist := 'cannibalize',
                                   algorithms := ['best_of', 'greedy_marginal', 'local_search', 'top_margin'])),
-     r AS (FROM opt_assortment_recapture_by('many', 'item', 'margin', 'demand',
+     r AS (FROM opt_assortment_by('many', 'item', 'margin', 'demand',
                                   '(SELECT from_id, to_id, frac AS value FROM many_pairs WHERE from_id <> to_id)', 3,
-                                  group_col := 'my group',
+                                  group_col := 'my group', demand_on_delist := 'recapture',
                                   algorithms := ['best_of', 'greedy_marginal', 'local_search', 'top_margin'])),
      per AS (SELECT 'c' AS m, "my group", model_id, count(*) FILTER (listed) AS n FROM c GROUP BY ALL
              UNION ALL SELECT 'r', "my group", model_id, count(*) FILTER (listed) FROM r GROUP BY ALL)
@@ -376,7 +388,7 @@ SELECT * FROM opt_knapsack_by('(SELECT * FROM ship UNION ALL SELECT * FROM ship)
 <REGEX>:.*opt_knapsack_by: item 'k1' appears more than once.*
 
 statement error
-SELECT * FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2, algorithms := ['greedy']);
+SELECT * FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2, demand_on_delist := 'cannibalize', algorithms := ['greedy']);
 ----
 <REGEX>:.*opt_assortment_by: unknown algorithm 'greedy'.*best_of, greedy_marginal, local_search, top_margin.*
 
@@ -393,15 +405,15 @@ query TT
 WITH c AS (
     SELECT 'knapsack' AS f, column_name FROM (DESCRIBE SELECT * FROM opt_knapsack_by('crates', 'crate', 'val', 'kg', 20.0, group_col := 'depot'))
     UNION ALL SELECT 'sequence', column_name FROM (DESCRIBE SELECT * FROM opt_sequence_by('stops', 'stop', 'dist', group_col := 'stop'))
-    UNION ALL SELECT 'assortment', column_name FROM (DESCRIBE SELECT * FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2, group_col := 'sku'))
-    UNION ALL SELECT 'assortment_recapture', column_name FROM (DESCRIBE SELECT * FROM opt_assortment_recapture_by('prods', 'sku', 'margin', 'demand', 'subst', 2, group_col := 'sku'))
+    UNION ALL SELECT 'assortment', column_name FROM (DESCRIBE SELECT * FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2, group_col := 'sku', demand_on_delist := 'cannibalize'))
+    UNION ALL SELECT 'assortment_recapture', column_name FROM (DESCRIBE SELECT * FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2, group_col := 'sku', demand_on_delist := 'recapture'))
     UNION ALL SELECT 'portfolio', column_name FROM (DESCRIBE SELECT * FROM opt_portfolio_by('assets', 'ticker', 'ret', 'cov', 2, 0.6, group_col := 'ticker')))
 SELECT f, string_agg(column_name, ', ' ORDER BY column_name) FROM c
 WHERE column_name NOT IN ('model_id', 'row_order', 'depot', 'stop', 'sku', 'ticker', 'guarantee', 'bound', 'gap')
 GROUP BY f ORDER BY f;
 ----
-assortment	demand, item, listed, margin
-assortment_recapture	demand, item, listed, margin
+assortment	demand, demand_on_delist, item, listed, margin
+assortment_recapture	demand, demand_on_delist, item, listed, margin
 knapsack	capacity, item, selected, value, weight
 portfolio	expected_return, item, weight
 sequence	cumulative_setup, item, position, setup
@@ -413,7 +425,7 @@ query TT
 WITH c AS (
     SELECT 'knapsack' AS f, column_name, row_number() OVER () AS k FROM (DESCRIBE FROM opt_knapsack_by('ship', 'id', 'val', 'kg', 6.0))
     UNION ALL SELECT 'sequence', column_name, row_number() OVER () FROM (DESCRIBE FROM opt_sequence_by('stops', 'stop', 'dist'))
-    UNION ALL SELECT 'assortment', column_name, row_number() OVER () FROM (DESCRIBE FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2))
+    UNION ALL SELECT 'assortment', column_name, row_number() OVER () FROM (DESCRIBE FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2, demand_on_delist := 'cannibalize'))
     UNION ALL SELECT 'portfolio', column_name, row_number() OVER () FROM (DESCRIBE FROM opt_portfolio_by('assets', 'ticker', 'ret', 'cov', 2, 0.6)))
 SELECT f, list(column_name ORDER BY k)[-4:]::VARCHAR FROM c GROUP BY f ORDER BY f;
 ----
@@ -427,7 +439,7 @@ query TTRR
 WITH s AS (
     SELECT 'knapsack' AS f, metric, value FROM opt_knapsack_objectives_by('ship', 'id', 'val', 'kg', 6.0)
     UNION ALL SELECT 'sequence', metric, value FROM opt_sequence_objectives_by('stops', 'stop', 'dist')
-    UNION ALL SELECT 'assortment', metric, value FROM opt_assortment_objectives_by('prods', 'sku', 'margin', 'demand', 'subst', 2)
+    UNION ALL SELECT 'assortment', metric, value FROM opt_assortment_objectives_by('prods', 'sku', 'margin', 'demand', 'subst', 2, demand_on_delist := 'cannibalize')
     UNION ALL SELECT 'portfolio', metric, value FROM opt_portfolio_objectives_by('assets', 'ticker', 'ret', 'cov', 2, 0.6))
 SELECT f, metric, value, count(*) FROM s WHERE metric IN ('bound', 'gap', 'proven_optimal') GROUP BY ALL ORDER BY f, metric;
 ----
@@ -453,8 +465,6 @@ WHERE tags['anofox.contract'] = '2' AND function_name LIKE 'opt\_%' ESCAPE '\' O
 ----
 opt_assortment_by	selection
 opt_assortment_objectives_by	summary
-opt_assortment_recapture_by	selection
-opt_assortment_recapture_objectives_by	summary
 opt_knapsack_by	selection
 opt_knapsack_objectives_by	summary
 opt_pack_by	assignment
@@ -471,11 +481,10 @@ opt_wave_objectives_by	summary
 query TT
 SELECT function_name, tags['anofox.output'] FROM duckdb_functions()
 WHERE tags['anofox.contract'] = '2' AND tags['anofox.family'] = 'optimize'
-  AND regexp_matches(function_name, '^anofox_optimize_(knapsack|sequence|assortment|assortment_recapture|portfolio)_by$')
+  AND regexp_matches(function_name, '^anofox_optimize_(knapsack|sequence|assortment|portfolio)_by$')
 ORDER BY 1;
 ----
 anofox_optimize_assortment_by	selection
-anofox_optimize_assortment_recapture_by	selection
 anofox_optimize_knapsack_by	selection
 anofox_optimize_portfolio_by	weights
 anofox_optimize_sequence_by	sequence
@@ -488,13 +497,15 @@ WHERE tags['anofox.contract'] = '2' AND tags['anofox.output'] IN ('selection', '
 ----
 0
 
-# The assortment descriptions still open their model sentence with MODEL: and name the sibling.
-query TT
-SELECT function_name, regexp_extract(description, 'MODEL: ([A-Z]+) \(as ([a-z_]+)\*\)', 2) FROM duckdb_functions()
-WHERE function_name IN ('opt_assortment_by', 'opt_assortment_recapture_by') ORDER BY 1;
+# One assortment family now, but its description still names BOTH models, each opening with MODEL:,
+# and the argument that picks one (AGENTS.md: a family must name its objective).
+query TTTT
+SELECT function_name, regexp_extract_all(description, 'MODEL: ([A-Z]+)', 1)::VARCHAR,
+       contains(description, 'demand_on_delist'), contains(description, 'cannibalise')
+FROM duckdb_functions() WHERE function_name IN ('opt_assortment_by', 'opt_assortment_best_of') ORDER BY 1;
 ----
-opt_assortment_by	assortment_
-opt_assortment_recapture_by	assortment_recapture_
+opt_assortment_best_of	[CANNIBALIZE, RECAPTURE]	true	false
+opt_assortment_by	[CANNIBALIZE, RECAPTURE]	true	false
 
 query I
 WITH t AS (FROM opt_sequence_by('many', 'item', '(SELECT from_id, to_id, value FROM many_pairs)', group_col := 'my group',

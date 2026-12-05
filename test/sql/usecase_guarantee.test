@@ -314,7 +314,7 @@ WHERE bound IS NULL OR bound > optimum + 1e-9 OR avg_weighted_wave < bound - 1e-
 # Assortment and portfolio prove nothing: heuristic, no bound.
 query TTTT
 SELECT r.guarantee, r.bound IS NULL, p.guarantee, p.bound IS NULL
-FROM (SELECT opt_assortment_best_of([5.0, 4.0], [100.0, 90.0], [0.0, 0.6, 0.6, 0.0], 1) AS r),
+FROM (SELECT opt_assortment_best_of([5.0, 4.0], [100.0, 90.0], [0.0, 0.6, 0.6, 0.0], 1, 'cannibalize') AS r),
      (SELECT opt_portfolio_best_of([0.12, 0.10, 0.10], [0.04, 0.036, -0.01, 0.036, 0.04, -0.01, -0.01, -0.01, 0.04],
                                    2, 0.6) AS p);
 ----
