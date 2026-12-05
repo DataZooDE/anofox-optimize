@@ -20,6 +20,7 @@
 
 #include "duckdb.hpp"
 #include "duckdb_compat.hpp"
+#include "duckdb_compat/struct_vector.hpp"
 #include "solver/highs_model.hpp"
 
 #include <cmath>
