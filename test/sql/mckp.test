@@ -105,30 +105,31 @@ SELECT opt_mckp_exact([1], [1.0], [[1.0]], ['inf'::DOUBLE]);
 finite
 
 # ── many small instances, each brute-forced ──────────────────────────────────
-# 300 instances of 4 units x 3 options. Kind 0: one budget, integer costs (the
-# DP path). Kind 1: two budgets (the MIP path). Kind 2: one budget in tenths,
-# where a sum in doubles can exceed a budget its decimal sum meets. All 81
-# plans of every instance are enumerated, the costs summed in item order.
+# 300 instances of 5 units x 4 options. Kind 0: one budget, integer costs (the
+# DP path). Kind 1: two budgets (the MIP path), some of them infeasible. Kind
+# 2: one budget in tenths (the MIP path), where a sum in doubles can exceed a
+# budget its decimal sum meets. All 1024 plans of every instance are
+# enumerated, the costs summed in option order.
 
 statement ok
 CREATE TABLE inst AS
 SELECT g, g % 3 AS kind, u, o,
-       ((g * 7 + u * 5 + o * 11) % 13 + o * 3)::DOUBLE AS v,
-       CASE WHEN g % 3 = 2 THEN ((g * 3 + u * 7 + o * 5) % 9 + o) / 10.0
-            ELSE ((g * 3 + u * 7 + o * 5) % 9 + o)::DOUBLE END AS c1,
-       ((g * 5 + u * 3 + o * 7) % 6)::DOUBLE AS c2
-FROM range(0, 300) a(g), range(0, 4) b(u), range(0, 3) c(o);
+       ((g * 7 + u * 5 + o * 11) % 13 + [0, 2, 9, 12][o + 1])::DOUBLE AS v,
+       CASE WHEN g % 3 = 2 THEN ((g * 3 + u * 7 + o * 5) % 5 + 3 * o) / 10.0
+            ELSE ((g * 3 + u * 7 + o * 5) % 5 + 3 * o)::DOUBLE END AS c1,
+       ((g * 5 + u * 3 + o * 7) % 7)::DOUBLE AS c2
+FROM range(0, 300) a(g), range(0, 5) b(u), range(0, 4) c(o);
 
 statement ok
 CREATE TABLE inst_b AS
-SELECT g, kind, CASE WHEN kind = 2 THEN 1.2 + (g % 7) / 10.0 ELSE 8.0 + g % 9 END AS b1, 7.0 + g % 4 AS b2
+SELECT g, kind, CASE WHEN kind = 2 THEN 1.5 + (g % 11) / 10.0 ELSE 15.0 + g % 11 END AS b1, 14.0 + g % 6 AS b2
 FROM (SELECT DISTINCT g, kind FROM inst);
 
 statement ok
 CREATE TABLE inst_brute AS
 WITH plans AS (
     SELECT i.g, p, list(v ORDER BY u) AS vs, list(c1 ORDER BY u) AS c1s, list(c2 ORDER BY u) AS c2s
-    FROM inst i, range(0, 81) t(p) WHERE o = (p // (3 ** u)::BIGINT) % 3 GROUP BY i.g, p)
+    FROM inst i, range(0, 1024) t(p) WHERE o = (p // (4 ** u)::BIGINT) % 4 GROUP BY i.g, p)
 SELECT g, max(list_sum(vs)) FILTER (list_sum(c1s) <= b1 AND (kind <> 1 OR list_sum(c2s) <= b2)) AS optimum
 FROM plans JOIN inst_b USING (g) GROUP BY g;
 
@@ -145,62 +146,81 @@ SELECT g, kind, b1, b2, c1s, c2s, opt_mckp_greedy_incremental(us, vs, cs, bud) A
        opt_mckp_best_of(us, vs, cs, bud) AS bo
 FROM b;
 
-# Every instance is feasible (option costs start low), and every member's plan
-# fits by the ordered sum and picks one option per unit.
-query II
-SELECT count(*), count(*) FILTER (optimum IS NOT NULL) FROM inst_brute;
+# 21 two-budget instances have no plan that fits: every member says
+# 'infeasible' with no plan, and exact and best_of say it is proven.
+query III
+SELECT count(*), count(*) FILTER (optimum IS NULL), count(*) FILTER (optimum IS NULL AND kind = 1) FROM inst_brute JOIN inst_b USING (g);
 ----
-300	300
+300	21	21
 
 query I
-SELECT count(*) FROM inst_solved, LATERAL (SELECT unnest([gr, lr, ex, bo]) AS r)
-WHERE r.status = 'infeasible' OR len([x FOR x IN r.chosen IF x]) <> 4
-   OR list_sum([c1s[i] FOR i IN range(1, 13) IF r.chosen[i]]) > b1
-   OR (kind = 1 AND list_sum([c2s[i] FOR i IN range(1, 13) IF r.chosen[i]]) > b2)
-   OR r.total_cost[1] <> list_sum([c1s[i] FOR i IN range(1, 13) IF r.chosen[i]]);
+SELECT count(*) FROM inst_solved JOIN inst_brute USING (g), LATERAL (SELECT unnest([gr, lr, ex, bo]) AS r)
+WHERE optimum IS NULL AND (r.status <> 'infeasible' OR r.chosen IS NOT NULL OR r.total_value IS NOT NULL
+                           OR r.violated NOT IN ('budget[1]', 'budget[2]'));
 ----
 0
 
-# exact and best_of equal the enumeration on every instance, proven optimal.
-query III
-SELECT count(*), count(*) FILTER (ex.total_value = optimum AND ex.guarantee = 'exact' AND ex.status = 'optimal'),
-       count(*) FILTER (bo.total_value = optimum AND bo.guarantee = 'exact')
-FROM inst_solved JOIN inst_brute USING (g);
+query I
+SELECT count(*) FROM inst_solved JOIN inst_brute USING (g)
+WHERE optimum IS NULL AND (ex.guarantee <> 'exact' OR bo.guarantee <> 'exact');
 ----
-300	300	300
+0
+
+# Every plan returned fits by the ordered sum and picks one option per unit.
+query I
+SELECT count(*) FROM inst_solved, LATERAL (SELECT unnest([gr, lr, ex, bo]) AS r)
+WHERE r.status <> 'infeasible' AND (len([x FOR x IN r.chosen IF x]) <> 5
+   OR list_sum([c1s[i] FOR i IN range(1, 21) IF r.chosen[i]]) > b1
+   OR (kind = 1 AND list_sum([c2s[i] FOR i IN range(1, 21) IF r.chosen[i]]) > b2)
+   OR r.total_cost[1] <> list_sum([c1s[i] FOR i IN range(1, 21) IF r.chosen[i]]));
+----
+0
+
+# exact and best_of equal the enumeration on every feasible instance, proven
+# optimal, on all three paths (the decimal one included).
+query IIII
+SELECT kind, count(*), count(*) FILTER (ex.total_value = optimum AND ex.guarantee = 'exact' AND ex.status = 'optimal'),
+       count(*) FILTER (bo.total_value = optimum AND bo.guarantee = 'exact' AND bo.status = 'optimal')
+FROM inst_solved JOIN inst_brute USING (g) WHERE optimum IS NOT NULL GROUP BY kind ORDER BY kind;
+----
+0	100	100	100
+1	79	79	79
+2	100	100	100
 
 # best_of never loses to a member it contains; no heuristic beats the optimum,
 # and its LP bound is never below it.
 query I
 SELECT count(*) FROM inst_solved JOIN inst_brute USING (g)
-WHERE bo.total_value < greatest(gr.total_value, lr.total_value, ex.total_value)
-   OR gr.total_value > optimum OR lr.total_value > optimum OR gr.bound < optimum OR lr.bound < optimum;
+WHERE optimum IS NOT NULL AND (bo.total_value < greatest(gr.total_value, lr.total_value, ex.total_value)
+   OR gr.total_value > optimum OR lr.total_value > optimum OR gr.bound < optimum OR lr.bound < optimum);
 ----
 0
 
-# A heuristic claims 'exact' only when it meets its bound.
+# A heuristic plan claims 'exact' exactly when it meets its bound.
 query I
 SELECT count(*) FROM inst_solved, LATERAL (SELECT unnest([gr, lr]) AS r)
-WHERE (r.guarantee = 'exact') <> (r.gap = 0);
+WHERE r.status = 'heuristic' AND (r.guarantee = 'exact') <> (r.gap = 0);
 ----
 0
 
-# Spread: the fixture separates the members. greedy_incremental misses the
-# optimum on many instances, lp_rounding beats greedy on some, and exact beats
-# lp_rounding on some.
-query III
-SELECT count(*) FILTER (gr.total_value < optimum) > 30,
-       count(*) FILTER (lr.total_value > gr.total_value) > 10,
-       count(*) FILTER (lr.total_value < optimum) > 0
-FROM inst_solved JOIN inst_brute USING (g);
+# Spread, per kind: greedy_incremental misses the optimum often; lp_rounding
+# beats it often, loses to it sometimes, and misses the optimum itself on a few
+# instances, which exact then finds. No member matches another everywhere.
+query IIIII
+SELECT kind, count(*) FILTER (gr.total_value < optimum), count(*) FILTER (lr.total_value > gr.total_value),
+       count(*) FILTER (lr.total_value < gr.total_value), count(*) FILTER (lr.total_value < optimum)
+FROM inst_solved JOIN inst_brute USING (g) WHERE optimum IS NOT NULL GROUP BY kind ORDER BY kind;
 ----
-true	true	true
+0	53	48	5	5
+1	37	32	5	5
+2	54	45	6	9
 
 # The LP duals are the same for every member (they come from one LP) and >= 0.
 query I
 SELECT count(*) FROM inst_solved
-WHERE gr.shadow_price IS DISTINCT FROM ex.shadow_price OR lr.shadow_price IS DISTINCT FROM bo.shadow_price
-   OR list_min(ex.shadow_price) < 0 OR len(ex.shadow_price) <> (CASE WHEN kind = 1 THEN 2 ELSE 1 END);
+WHERE ex.status <> 'infeasible' AND (gr.shadow_price IS DISTINCT FROM ex.shadow_price
+   OR lr.shadow_price IS DISTINCT FROM bo.shadow_price
+   OR list_min(ex.shadow_price) < 0 OR len(ex.shadow_price) <> (CASE WHEN kind = 1 THEN 2 ELSE 1 END));
 ----
 0
 
