@@ -291,6 +291,28 @@ is the k-th job to run.
 <!-- /family:lotsize -->
 
 <!-- family:transport -->
+### Allocation: the baselines and what to check
+
+`transport_proportional` (pro-rata: everyone at the same fill rate, freight
+ignored) is today's spreadsheet; `transport_priority_fill` is the weak greedy.
+On the brake fixture pro-rata pays 9,807.09 against `lp`'s 4,222 for the same
+588 units. Compare under the objective you asked for: `min_fill` for
+`'fair_share'`, the `priority_value` metric for `'max_priority_fill'`,
+`delivered` then `total_cost` for `'min_cost'`. The baselines have no bound
+and no `shadow_price`.
+
+```sql
+SELECT model_id, metric, round(value, 2) AS value
+FROM opt_transport_objectives_by('brake_plants', 'brake_customers', 'brake_freight',
+                                 algorithms := ['proportional', 'priority_fill', 'lp'])
+WHERE metric IN ('delivered', 'total_cost', 'min_fill') ORDER BY metric, model_id;
+```
+
+Feasibility: per source, `list_sum` of its lanes' flows in lane order is
+within supply; per sink, within demand. For `'min_cost'` optimality, the MODI
+check (reduced costs ≥ 0 with a dummy source for the shortage) runs in plain
+SQL — see `test/sql/usecase_transport.test`. A `shadow_price` is a slope:
+confirm a capacity decision by re-solving with the extra units.
 <!-- /family:transport -->
 
 <!-- family:multidim -->

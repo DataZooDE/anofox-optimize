@@ -174,6 +174,23 @@ SELECT count(*) FILTER (WHERE from_id IS NULL) AS first_job_setups FROM my_chang
 <!-- /family:lotsize -->
 
 <!-- family:transport -->
+### Allocation (`transport_by`): ids, not pairs
+
+`opt_transport_by` takes three tables with fixed column names —
+`supply_data(source, qty)`, `demand_data(sink, qty, priority)`,
+`lanes_data(source, sink, unit_cost)` — rename with a `'(SELECT … AS source …)'`
+string. Ids are unique per table (a repeat raises), a lane naming an unknown
+source or sink raises, and a (source, sink) pair appears once. `priority` is
+required even for `'min_cost'` (pass `1.0 AS priority`). The scalar takes
+`lane_source`/`lane_sink` as **1-based positions** into the supply and demand
+lists, so build all five lists in the same id order.
+
+```sql
+SELECT count(*) AS lanes, count(DISTINCT source) AS plants
+FROM opt_transport_by('(SELECT source, qty FROM brake_plants)',
+                      '(SELECT sink, qty, 1.0 AS priority FROM brake_customers)',
+                      'brake_freight');
+```
 <!-- /family:transport -->
 
 <!-- family:multidim -->

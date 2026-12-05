@@ -106,6 +106,27 @@ keeping the last one. See [Working With Your Tables](03-working-with-your-tables
 <!-- /family:lotsize -->
 
 <!-- family:transport -->
+### Allocation — `transport_*`
+
+| Shape | You are choosing | Family |
+|---|---|---|
+| Split a scarce supply over lanes to sinks | how much goes down each lane | `transport_*` |
+
+Pick the **objective** first — it is an argument, and the three disagree:
+`'min_cost'` (ship the most, then cheapest), `'max_priority_fill'` (most
+priority-weighted units first) or `'fair_share'` (highest lowest fill rate
+first); each then ships the most and at least cost. `single_source := true`
+serves each sink from one source and needs `transport_mip` or
+`transport_best_of`; `transport_lp` refuses it. `transport_proportional`
+(pro-rata) and `transport_priority_fill` are the deliberately weak baselines.
+See [the allocation guide](families/transport.md).
+
+```sql
+SELECT model_id, round(sum(cost), 2) AS freight
+FROM opt_transport_by('brake_plants', 'brake_customers', 'brake_freight',
+                      algorithms := ['proportional', 'best_of'])
+GROUP BY model_id ORDER BY model_id;
+```
 <!-- /family:transport -->
 
 <!-- family:multidim -->

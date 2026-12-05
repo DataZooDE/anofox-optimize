@@ -171,6 +171,21 @@ FROM opt_pack_by('(SELECT * FROM items WHERE warehouse_id = 1)', 'item_id', 'siz
 <!-- /family:lotsize -->
 
 <!-- family:transport -->
+### Allocation under a shortage: three tables, one objective
+
+`opt_transport_by(supply_data, demand_data, lanes_data, objective :=, single_source :=, algorithms :=)`
+takes fixed column names: `supply_data(source, qty)`,
+`demand_data(sink, qty, priority)`, `lanes_data(source, sink, unit_cost)`. It
+returns the `flow` schema, one row per lane; there is no `group_col`.
+
+```sql
+SELECT source, sink, flow, cost, unmet, shadow_price
+FROM opt_transport_by('brake_plants', 'brake_customers', 'brake_freight', algorithms := ['lp'])
+WHERE flow > 0 ORDER BY row_order;
+```
+
+`single_source := true` with `algorithms := ['lp']` returns rows with NULL
+`flow` and `guarantee = 'refused'`: use `mip` or `best_of`.
 <!-- /family:transport -->
 
 <!-- family:multidim -->

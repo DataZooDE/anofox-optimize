@@ -226,6 +226,36 @@ SELECT opt_portfolio_best_of([0.10, 0.08, 0.12], [0.04, 0.006, 0.01,  0.006, 0.0
 <!-- /family:lotsize -->
 
 <!-- family:transport -->
+### Scarce supply to customers over lanes — `transport_*`
+
+```text
+opt_transport_<member>(supply DOUBLE[], demand DOUBLE[], priority DOUBLE[],
+                       lane_source BIGINT[], lane_sink BIGINT[], lane_cost DOUBLE[],   -- 1-based
+                       objective VARCHAR, single_source BOOLEAN)
+  -> STRUCT(flow DOUBLE[], unmet DOUBLE[], shadow_price DOUBLE[], total_cost DOUBLE,
+            fill_rate DOUBLE[], min_fill DOUBLE, status VARCHAR, violated VARCHAR,
+            guarantee VARCHAR, bound DOUBLE, gap DOUBLE)
+```
+
+Force majeure, plant-to-customer, warehouse-to-store. Lanes have no capacity;
+a pair without a lane cannot ship; unmet demand is allowed, so `violated` is
+always NULL. The **objective is the question to ask the user**, because the
+three answer different questions: `'min_cost'` (ship the most, then the
+cheapest), `'max_priority_fill'` (most priority × units, `priority` = value of
+a unit at that sink), `'fair_share'` (raise the lowest fill rate); each then
+ships the most, then at least cost. Members: `opt_transport_proportional`
+(pro-rata, deliberately weak, cost-blind), `opt_transport_priority_fill` (weak
+greedy by priority), `opt_transport_lp` (exact, fractional; refuses
+`single_source`), `opt_transport_mip` (exact, whole units, needed for
+`single_source`), `opt_transport_best_of`. `shadow_price[i]` = Δ`total_cost` for
+one more unit at source `i` (LP duals; a slope, not a quote for big changes).
+
+```sql
+SELECT r.total_cost, r.shadow_price, r.guarantee
+FROM (SELECT opt_transport_best_of([60.0, 40.0], [50.0, 30.0, 40.0], [1.0, 2.0, 1.0],
+                                   [1, 1, 2, 2], [1, 2, 2, 3], [4.0, 6.0, 5.0, 3.0],
+                                   'min_cost', false) AS r);
+```
 <!-- /family:transport -->
 
 <!-- family:multidim -->

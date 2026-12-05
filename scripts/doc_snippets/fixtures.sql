@@ -117,6 +117,21 @@ SELECT * FROM (VALUES ('AAA', 'AAA', 0.040), ('BBB', 'BBB', 0.030), ('CCC', 'CCC
 -- /family:lotsize
 
 -- family:transport
+-- brake_plants(source, qty), brake_customers(sink, qty, priority) and
+-- brake_freight(source, sink, unit_cost): 588 brake sets against 735 ordered.
+CREATE TABLE brake_plants AS
+SELECT source, qty::DOUBLE AS qty FROM (VALUES ('Brno', 151), ('Lyon', 208), ('Porto', 229)) AS t(source, qty);
+CREATE TABLE brake_customers AS
+SELECT sink, qty::DOUBLE AS qty, priority::DOUBLE AS priority
+FROM (VALUES ('Axle-OEM', 125, 2), ('Bolt-Moto', 113, 1), ('Crank-Auto', 158, 3),
+             ('Disc-Truck', 114, 5), ('Ebike-Co', 100, 1), ('Fleet-Bus', 125, 4)) AS t(sink, qty, priority);
+CREATE TABLE brake_freight AS
+SELECT p.source, c.sink, f.cost::DOUBLE AS unit_cost
+FROM (VALUES (1, 1, 11), (1, 2, 14), (1, 3, 21), (1, 4, 21), (1, 5, 32), (1, 6, 35),
+             (2, 1, 13), (2, 2, 10), (2, 3,  4), (2, 4,  5), (2, 5, 15), (2, 6, 19),
+             (3, 1, 30), (3, 2, 27), (3, 3, 20), (3, 4, 19), (3, 5,  9), (3, 6,  5)) AS f(i, j, cost)
+JOIN (SELECT source, row_number() OVER (ORDER BY source) AS i FROM brake_plants) p USING (i)
+JOIN (SELECT sink, row_number() OVER (ORDER BY sink) AS j FROM brake_customers) c USING (j);
 -- /family:transport
 
 -- family:multidim
