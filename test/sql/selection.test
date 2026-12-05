@@ -159,10 +159,13 @@ SELECT opt_assortment_best_of([1.0], [1.0], [0.0], 1, 'substitute');
 ----
 <REGEX>:.*demand_on_delist must be 'cannibalize' or 'recapture'.*
 
-statement error
-SELECT opt_assortment_best_of([1.0], [1.0], [0.0], 1, NULL::VARCHAR);
+# A NULL demand_on_delist is a NULL result, like any other NULL argument, constant or not.
+query II
+SELECT opt_assortment_best_of([1.0], [1.0], [0.0], 1, NULL::VARCHAR) IS NULL,
+       (SELECT bool_and(r IS NULL) FROM (SELECT opt_assortment_best_of([1.0], [1.0], [0.0], 1, CASE WHEN i > 2 THEN NULL ELSE 'recapture' END) AS r
+                                         FROM range(0, 5) t(i) WHERE i > 2));
 ----
-<REGEX>:.*demand_on_delist.*NULL.*
+true	true
 
 # The old four-argument call no longer binds, and the recapture family is gone.
 statement error

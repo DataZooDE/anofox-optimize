@@ -7,12 +7,13 @@ description: >
   shipments or items fit a budget or capacity (capital allocation); the
   production sequence on a line to cut changeover or cleaning time;
   scheduling jobs against due dates with setup times (late orders,
-  tardiness); shelf assortment, range review, SKU rationalisation or
-  delisting (products that cannibalise each other versus delisted demand
+  tardiness); shelf assortment, range review, SKU rationalization or
+  delisting (products that cannibalize each other versus delisted demand
   that moves to the products that stay); picking assets with a holding
   limit. Use when a user describes such a decision in business terms, asks
-  which approach or family fits, or must choose between assortment and
-  assortment_recapture or between sequence and schedule.
+  which approach or family fits, or must choose the assortment model
+  (demand_on_delist 'cannibalize' or 'recapture') or between sequence and
+  schedule.
 version: 2026.11.23
 user-invocable: false
 ---
@@ -27,19 +28,26 @@ theatre slots and a factory sequencing a press line are the same problem.
 
 ## Critical gotchas
 
-1. **Assortment has two families with identical signatures and opposite
-   economics.** `assortment_*` scores cannibalisation among the *listed*
-   products; `assortment_recapture_*` scores demand handed over by the
-   *delisted* ones. Nothing in the data says which one is meant. Optimizing
-   one while being judged on the other is worse than not optimizing: a live
-   search did exactly that in 6 of 6 runs and scored 1433 where a trivial
-   top-margin ranking scored 1741 and the optimum was 3888. **Ask the user:
-   when a product is dropped, does its demand disappear, or move to the
-   products that stay?** Moves → `assortment_recapture_*`.
+1. **Assortment has two models with opposite economics, and the call must
+   name one.** `demand_on_delist := 'cannibalize'` scores cannibalization
+   among the *listed* products; `'recapture'` scores demand handed over by the
+   *delisted* ones. Nothing in the data says which one is meant, so the
+   argument is required (fifth argument of every `opt_assortment_*` member,
+   `demand_on_delist :=` in `opt_assortment_by`) and has no default.
+   Optimizing one while being judged on the other is worse than not
+   optimizing: a live search did exactly that in 6 of 6 runs, when the two
+   were separate families, and scored 1433 where a trivial top-margin ranking
+   scored 1741 and the optimum was 3888. **Ask the user: when a product is
+   dropped, does its demand disappear, or move to the products that stay?**
+   Moves → `'recapture'`. Do not pick a value just to get past the error. The
+   former `assortment_recapture_*` family is `'recapture'` now.
 2. **Sequencing is not scheduling.** `sequence_*` minimizes total changeover
    and knows nothing about due dates. `schedule_*` minimizes
    priority-weighted tardiness with sequence-dependent setups. With due dates,
-   `sequence_*` returns an efficient order that misses them.
+   `sequence_*` returns an efficient order that misses them, so `sequence_by`
+   refuses data with a `due`, `due_date` or `deadline` column and names
+   `schedule_by`. `ignore_due := true` is for when the user confirms the due
+   dates do not matter for this run, not for silencing the error.
 3. **`wave_fewest_waves` optimizes the wrong objective on purpose** (number of
    waves, not the priority-weighted mean wave). It is there to show what that
    costs; do not recommend it as the answer.
@@ -72,8 +80,8 @@ theatre slots and a factory sequencing a press line are the same problem.
 | "which shipments go on the cheap carrier", "which projects fit the budget" | subset under one capacity | `knapsack_*` |
 | "in what order do we run the jobs to cut changeovers / cleaning" | permutation, cost between neighbours | `sequence_*` |
 | "order the jobs so late orders are minimized, setups depend on what ran before" | permutation, due dates and setups | `schedule_*` |
-| "which products to keep on a k-slot shelf; similar products steal from each other" | subset of size ≤ k, items interact (cannibalisation) | `assortment_*` |
-| "we must delist down to k products; where does the delisted demand go" | subset of size ≤ k, items interact (recapture) | `assortment_recapture_*` |
+| "which products to keep on a k-slot shelf; similar products steal from each other" | subset of size ≤ k, items interact (cannibalization) | `assortment_*`, `'cannibalize'` |
+| "we must delist down to k products; where does the delisted demand go" | subset of size ≤ k, items interact (recapture) | `assortment_*`, `'recapture'` |
 | "pick at most k assets and how much of each, best risk-adjusted return" | subset of size ≤ k plus continuous weights | `portfolio_*` |
 
 Not covered: multiple machines with routing, vehicle routing with time windows,
@@ -170,19 +178,23 @@ SELECT opt_schedule_best_of([4.0, 6.0], [5.0, 8.0], [1.0, 2.0],
                             [0.0, 1.0, 2.0,  0.0, 0.0, 3.0,  0.0, 1.0, 0.0], 2) AS r;
 ```
 
-### Shelf assortment — `assortment_*` or `assortment_recapture_*`
+### Shelf assortment — `assortment_*`, `'cannibalize'` or `'recapture'`
 
 ```text
-opt_assortment[_recapture]_<member>(margins DOUBLE[], base_demands DOUBLE[],
-                                    substitution_matrix DOUBLE[], max_listed BIGINT)
-  -> STRUCT(listed BOOLEAN[], captured_margin DOUBLE)
+opt_assortment_<member>(margins DOUBLE[], base_demands DOUBLE[],
+                        substitution_matrix DOUBLE[], max_listed BIGINT,
+                        demand_on_delist VARCHAR)   -- 'cannibalize' | 'recapture'
+  -> STRUCT(listed BOOLEAN[], captured_margin DOUBLE, demand_on_delist VARCHAR,
+            guarantee VARCHAR, bound DOUBLE, gap DOUBLE)
 ```
 
 `substitution_matrix[j*n+i]` (0-based j, i) in [0,1] is the share of j's demand
-that moves to i. Members (both families): `top_margin` (naive),
-`greedy_marginal`, `local_search`, `best_of`.
+that moves to i. Members (both models): `top_margin` (naive),
+`greedy_marginal`, `local_search`, `best_of`; all heuristic, with no bound.
+`demand_on_delist` is matched ignoring case and surrounding blanks; any other
+value, the British spelling included, is an error.
 
-| | `assortment_*` | `assortment_recapture_*` |
+| | `'cannibalize'` | `'recapture'` |
 |---|---|---|
 | Question | what to stock when products steal from each other | which survivors soak up demand when we drop products |
 | A listed product earns | margin × (demand − what other *listed* products take) | margin × demand in full, plus demand from *delisted* products at its own margin |
@@ -194,17 +206,22 @@ The same shelf under the two models picks different products. On the
 recapture, as the sink for the demand of the products that are dropped:
 
 ```sql
-SELECT 'cannibalisation' AS model, list(item ORDER BY item) FILTER (listed) AS shelf
-FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 3)
+SELECT demand_on_delist AS model, list(item ORDER BY item) FILTER (listed) AS shelf
+FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 3,
+                       demand_on_delist := 'cannibalize')
+GROUP BY ALL
 UNION ALL
-SELECT 'recapture', list(item ORDER BY item) FILTER (listed)
-FROM opt_assortment_recapture_by('products', 'sku', 'margin', 'demand', 'substitution', 3);
--- cannibalisation [A, D, E]; recapture [A, C, F]
+SELECT demand_on_delist, list(item ORDER BY item) FILTER (listed)
+FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 3,
+                       demand_on_delist := 'recapture')
+GROUP BY ALL;
+-- cannibalize [A, D, E]; recapture [A, C, F]
 ```
 
 ```sql
-SELECT opt_assortment_recapture_best_of([5.0, 3.0, 8.0], [100.0, 120.0, 20.0],
-                                        [0.0, 0.5, 0.3,  0.4, 0.0, 0.2,  0.1, 0.1, 0.0], 2) AS r;
+SELECT opt_assortment_best_of([5.0, 3.0, 8.0], [100.0, 120.0, 20.0],
+                              [0.0, 0.5, 0.3,  0.4, 0.0, 0.2,  0.1, 0.1, 0.0], 2,
+                              'recapture') AS r;
 ```
 
 ### Asset selection with a holding limit — `portfolio_*`
@@ -242,7 +259,7 @@ SELECT opt_portfolio_best_of([0.10, 0.08, 0.12], [0.04, 0.006, 0.01,  0.006, 0.0
 |---|---|
 | The best heuristic answer | `*_best_of` (scheduling with ≤ 14 jobs: also `schedule_exact`) |
 | A proven optimum on a small instance | `schedule_exact` (≤ 14 jobs); `knapsack_best_of` where its DP runs |
-| An honest baseline to show what optimizing buys | `pack_next_fit`, `knapsack_greedy_value`, `wave_as_given`, `sequence_as_given`, `schedule_edd`, `assortment_top_margin` or `assortment_recapture_top_margin` (the same family as the solve), `portfolio_top_return` |
+| An honest baseline to show what optimizing buys | `pack_next_fit`, `knapsack_greedy_value`, `wave_as_given`, `sequence_as_given`, `schedule_edd`, `assortment_top_margin` (with the same `demand_on_delist` as the solve), `portfolio_top_return` |
 | To reproduce today's policy | `sequence_as_given`, `wave_as_given` on lists in **today's** order. In a `*_by` long form, `as_given` means item-id order, which is today's order only if the ids sort that way (see `anofox-optimize-evaluate`) |
 | Speed on a very large input | a single greedy member (`pack_first_fit_decreasing`, `knapsack_greedy_ratio`) |
 | To separate "wrong assets" from "wrong weights" | `portfolio_top_return` vs `portfolio_top_return_optimized` |
@@ -252,7 +269,7 @@ SELECT opt_portfolio_best_of([0.10, 0.08, 0.12], [0.04, 0.006, 0.01,  0.006, 0.0
 - Must every item be placed (pack, wave), or may some be left out (knapsack)?
 - Is there one capacity per bin/wave, the same for all? (Yes is the only case supported.)
 - Do due dates matter (schedule), or only changeover cost (sequence)?
-- When a product is delisted, does its demand vanish or move (assortment vs recapture)?
+- When a product is delisted, does its demand vanish or move (`demand_on_delist`: `'cannibalize'` or `'recapture'`)?
 - How large is the instance? `schedule_exact` refuses above 14 jobs; the
   assortment and portfolio families are comfortable in the hundreds, not millions.
 

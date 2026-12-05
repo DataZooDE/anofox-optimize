@@ -106,16 +106,23 @@ need an honest baseline to know whether optimizing bought you anything, and
 Functions that would blow up refuse rather than hang: `schedule_exact` rejects
 more than 14 jobs with an error naming the heuristic to use instead.
 
-## Two ways to pick the wrong function
+## Two ways to pick the wrong function, and the guards against them
 
-Both are silent, so they are worth reading before you start:
+Both used to return a confident answer to the wrong question. Now each one
+asks you to say what you mean:
 
-- **`assortment_*` vs `assortment_recapture_*`** take identical arguments and
-  model opposite economics — products cannibalising each other, versus demand
-  flowing to survivors when you delist. Using the wrong one is worse than not
-  optimizing at all.
+- **Assortment economics.** The same shelf data can be scored two opposite
+  ways — listed products cannibalizing each other, or the demand of delisted
+  products moving to the survivors — and optimizing the wrong one is worse than
+  not optimizing at all. `assortment_*` therefore takes a required
+  `demand_on_delist`: `'cannibalize'` or `'recapture'`, as the fifth argument of
+  every member and as `demand_on_delist :=` in `assortment_by`. There is no
+  default; the value is echoed in the result. (The former
+  `assortment_recapture_*` family is now `demand_on_delist := 'recapture'`.)
 - **`sequence_*` vs `schedule_*`** both order jobs, but only `schedule_*`
-  knows about due dates.
+  knows about due dates. `sequence_by` refuses data with a `due`, `due_date`
+  or `deadline` column and points to `schedule_by`; `ignore_due := true`
+  overrides.
 
 See [Choosing a Family](docs/guides/02-choosing-a-family.md).
 
@@ -156,7 +163,7 @@ SELECT anofox_plot(t) FROM opt_schedule_objectives_by('jobs', 'job', 'minutes', 
   In a schedule each group is a machine: one lane of the Gantt chart. The assignment
   plot does not separate groups, so plot packings and waves one group at a time
   (`WHERE site = 'w1'`).
-- `knapsack_by`, `assortment_by` and `assortment_recapture_by` plot which items
+- `knapsack_by` and `assortment_by` plot which items
   were picked (`selection`), `sequence_by` the run order with its cumulative setup
   (`sequence`), and `portfolio_by` the weights (`weights`). Their
   `*_objectives_by` plot as model comparisons.
@@ -180,7 +187,7 @@ The skills follow the work rather than the function list (the list is in
 
 | Skill | Covers |
 |---|---|
-| `anofox-optimize-formulate` | business problem → family and member; cannibalisation vs recapture; sequencing vs scheduling |
+| `anofox-optimize-formulate` | business problem → family and member; cannibalize vs recapture; sequencing vs scheduling |
 | `anofox-optimize-data-prep` | ordered lists, 1-based results, `opt_matrix_from_triples`, the (n+1)² schedule matrix, pairs tables |
 | `anofox-optimize-solve` | the `*_by` long forms per group and algorithm, scalar solvers, joining back to rows |
 | `anofox-optimize-evaluate` | `*_objectives_by`, feasibility checks, bounds, exact and weak members, tests that can fail |

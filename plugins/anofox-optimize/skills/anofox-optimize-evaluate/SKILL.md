@@ -55,11 +55,13 @@ compare against the weak member.
    or exhaustive enumeration outranks any heuristic; a "best known" value from
    another heuristic is not a bound. Scheduling's `best_of` is one too: it
    does not run `exact` and can lose to it (55 against 47 on a 5-job instance).
-6. **Compare assortment members within one family only.** `captured_margin`
-   from `assortment_*` and from `assortment_recapture_*` measure different
-   economics; recapture's numbers run higher on the same data, so a "which
-   scored best" across the two always picks recapture. Which family applies
-   is a business question (`anofox-optimize-formulate`), not a metric.
+6. **Compare assortment members under one `demand_on_delist` only.**
+   `captured_margin` under `'cannibalize'` and under `'recapture'` measure
+   different economics; recapture's numbers run higher on the same data, so a
+   "which scored best" across the two always picks recapture. Which model
+   applies is a business question (`anofox-optimize-formulate`), not a
+   metric. The long form's `demand_on_delist` column and the scalar result's
+   field say which model a stored answer was scored under.
 7. **`as_given` in a `*_by` long form is item-id order**, because the long
    forms take items in id order. It is today's order only when the ids sort
    that way; otherwise the "savings" over it are invented. Baseline today's
@@ -81,8 +83,7 @@ in the table below.
 | `opt_knapsack_objectives_by` | `items_selected`, `total_value`, `total_weight` |
 | `opt_sequence_objectives_by` | `total_setup` |
 | `opt_schedule_objectives_by` | `late_jobs`, `makespan`, `total_weighted_tardiness` |
-| `opt_assortment_objectives_by` | `captured_margin` (cannibalisation model), `items_listed` |
-| `opt_assortment_recapture_objectives_by` | `captured_margin` (recapture model, not comparable with the row above), `items_listed` |
+| `opt_assortment_objectives_by` | `captured_margin` (under the model `demand_on_delist :=` names; not comparable across the two), `items_listed` |
 | `opt_portfolio_objectives_by` | `expected_return`, `holdings`, `sharpe`, `volatility` |
 
 ```sql
@@ -205,7 +206,8 @@ JOIN opt_schedule_objectives_by('jobs', 'job', 'minutes', 'due', 'priority',
 -- (1025 here), and the other model's number (1280) says nothing about it
 WITH shelf AS (
   SELECT item, margin, demand, listed
-  FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 3)
+  FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 3,
+                         demand_on_delist := 'cannibalize')
 ),
 taken AS (             -- demand a listed product loses to listed look-alikes
   SELECT s.to_id AS item, sum(s.value * j.demand) AS taken
@@ -219,17 +221,18 @@ gained AS (            -- demand a listed product wins from delisted ones, at it
   JOIN shelf i ON i.item = s.to_id AND i.listed
 ),
 scores AS (
-  SELECT sum(i.margin * greatest(i.demand - coalesce(t.taken, 0), 0))      AS as_cannibalisation,
+  SELECT sum(i.margin * greatest(i.demand - coalesce(t.taken, 0), 0))      AS as_cannibalization,
          sum(i.margin * i.demand) + (SELECT coalesce(gained, 0) FROM gained) AS as_recapture
   FROM shelf i LEFT JOIN taken t USING (item)
   WHERE i.listed
 ),
 reported AS (
   SELECT value AS reported
-  FROM opt_assortment_objectives_by('products', 'sku', 'margin', 'demand', 'substitution', 3)
+  FROM opt_assortment_objectives_by('products', 'sku', 'margin', 'demand', 'substitution', 3,
+                                    demand_on_delist := 'cannibalize')
   WHERE metric = 'captured_margin'
 )
-SELECT abs(reported - as_cannibalisation) < 1e-9 AS matches_its_own_model
+SELECT abs(reported - as_cannibalization) < 1e-9 AS matches_its_own_model
 FROM reported, scores;
 ```
 
@@ -265,8 +268,8 @@ down: pallets rather than grams) if you need the proven optimum.
 
 Every family ships a poor-but-valid member on purpose: `pack_next_fit`,
 `wave_as_given`, `knapsack_greedy_value`, `sequence_as_given`,
-`schedule_edd`, `assortment_top_margin`, `assortment_recapture_top_margin`,
-`portfolio_top_return`.
+`schedule_edd`, `assortment_top_margin` (under the same `demand_on_delist`
+as the solve), `portfolio_top_return`.
 
 ```sql
 SELECT opt_pack_next_fit(sizes, cap).bins_used AS today,

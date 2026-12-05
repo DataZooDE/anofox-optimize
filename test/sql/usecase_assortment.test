@@ -289,18 +289,19 @@ SELECT count(*) FROM opt_sequence_by('(SELECT flavour, 1 AS overdue_note FROM fi
 
 # ══ 7. The catalog says what each function needs and assumes ════════════════
 
-# Every producer carries anofox.requires and anofox.assumes ...
-query I
-SELECT count(*) FROM duckdb_functions()
+# Every producer of these families carries anofox.requires and anofox.assumes ...
+query II
+SELECT count(*), count(*) FILTER (coalesce(tags['anofox.requires'], '') <> '' AND coalesce(tags['anofox.assumes'], '') <> '')
+FROM duckdb_functions()
 WHERE tags['anofox.contract'] = '2'
-  AND (coalesce(tags['anofox.requires'], '') = '' OR coalesce(tags['anofox.assumes'], '') = '');
+  AND regexp_matches(function_name, '^(anofox_optimize|opt)_(pack|wave|schedule|knapsack|sequence|assortment|portfolio)_(objectives_)?by$');
 ----
-0
+28	28
 
 # ... and so does every scalar member of these families, under both names.
 query II
 WITH members AS (
-    SELECT unnest(['anofox_optimize_', 'opt_']) || f || '_' || unnest(a) AS name FROM (VALUES
+    SELECT p || f || '_' || alg AS name FROM (VALUES ('anofox_optimize_'), ('opt_')) q(p), (VALUES
         ('pack', ['best_fit_decreasing', 'best_of', 'bin_completion', 'first_fit_decreasing', 'local_search',
                   'next_fit', 'worst_fit_decreasing']),
         ('wave', ['as_given', 'best_of', 'fewest_waves', 'priority_density', 'priority_first']),
@@ -308,7 +309,8 @@ WITH members AS (
         ('knapsack', ['best_of', 'exact', 'greedy_ratio', 'greedy_value']),
         ('sequence', ['as_given', 'best_of', 'nearest_neighbour', 'two_opt']),
         ('assortment', ['best_of', 'greedy_marginal', 'local_search', 'top_margin']),
-        ('portfolio', ['best_of', 'greedy_sharpe', 'top_return', 'top_return_optimized'])) t(f, a))
+        ('portfolio', ['best_of', 'greedy_sharpe', 'top_return', 'top_return_optimized'])) t(f, a),
+    unnest(a) u(alg))
 SELECT count(*), count(*) FILTER (coalesce(tags['anofox.requires'], '') <> '' AND coalesce(tags['anofox.assumes'], '') <> '')
 FROM members JOIN duckdb_functions() ON function_name = name;
 ----

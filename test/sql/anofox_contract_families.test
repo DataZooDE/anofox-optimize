@@ -101,7 +101,6 @@ bound	DOUBLE
 gap	DOUBLE
 row_order	BIGINT
 
-query TT
 # The economics is an argument, not a family: the long form echoes it on every row.
 query T
 SELECT DISTINCT demand_on_delist FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2, demand_on_delist := ' Recapture ');
@@ -461,7 +460,8 @@ sequence	proven_optimal	0.0	1
 # Every long form produces a contract schema (selection, sequence, weights), every objectives a summary.
 query TT
 SELECT function_name, tags['anofox.output'] FROM duckdb_functions()
-WHERE tags['anofox.contract'] = '2' AND function_name LIKE 'opt\_%' ESCAPE '\' ORDER BY 1;
+WHERE tags['anofox.contract'] = '2'
+  AND regexp_matches(function_name, '^opt_(pack|wave|schedule|knapsack|sequence|assortment|portfolio)_(objectives_)?by$') ORDER BY 1;
 ----
 opt_assortment_by	selection
 opt_assortment_objectives_by	summary

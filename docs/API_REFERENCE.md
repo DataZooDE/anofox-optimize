@@ -10,99 +10,51 @@ are listed once here rather than twice.
 
 ## anofox_optimize_assortment_best_of
 
-`anofox_optimize_assortment_best_of(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
+`anofox_optimize_assortment_best_of(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT, VARCHAR])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, demand_on_delist VARCHAR, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Runs every assortment algorithm in this family and returns whichever captured the most margin. MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it). Listing near-duplicates destroys value here. If instead you are DELISTING and want the demand of dropped products to flow to the survivors, use the anofox_optimize_assortment_recapture_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
+Runs every assortment algorithm in this family under the chosen model and returns whichever captured the most margin. MODEL: CANNIBALIZE (demand_on_delist := 'cannibalize') — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it); listing near-duplicates destroys value. MODEL: RECAPTURE (demand_on_delist := 'recapture') — each listed product keeps margin * base_demand IN FULL and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin; a high-margin, low-demand product can be worth listing purely as a recapture sink. The two models disagree, and optimizing the wrong one can score below the plain margin*demand ranking, so demand_on_delist is required and has no default; it is matched ignoring case and surrounding blanks, anything else is an error, and the result echoes it. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — a shelf limit and demand_on_delist. Returns a boolean per product, the captured margin under the chosen model and demand_on_delist. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
 
-Example: `anofox_optimize_assortment_best_of([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
+Example: `anofox_optimize_assortment_best_of([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2, 'cannibalize')`
 
 ## anofox_optimize_assortment_by
 
-`anofox_optimize_assortment_by(data, item_col, margin_col, demand_col, substitution_data, shelf, group_col, algorithms)` -> table
+`anofox_optimize_assortment_by(data, item_col, margin_col, demand_col, substitution_data, shelf, demand_on_delist, group_col, algorithms)` -> table
 
-Table macro: the shelf as one row per product (the anofox integration contract's `selection` schema, for anofox_plot): the group column, model_id (the algorithm), item, margin, demand, listed, guarantee, bound, gap. MODEL: CANNIBALISATION (as assortment_*): a listed product loses the demand that moves to the other listed products. substitution_data is a table or '(SELECT ...)' with columns from_id, to_id, value: the fraction of from_id's demand that moves to to_id. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names. The last columns before row_order, guarantee, bound and gap, are the solver's certificate for that algorithm (the same on each of its rows): see the scalar members.
+Table macro: the shelf as one row per product (the anofox integration contract's `selection` schema, for anofox_plot): the group column, model_id (the algorithm), item, margin, demand, listed, demand_on_delist, guarantee, bound, gap. demand_on_delist := is required and names the economics; there is no default, because the two models disagree and nothing in the data says which one is meant. MODEL: CANNIBALIZE ('cannibalize'): a listed product loses the demand that moves to the other listed products. MODEL: RECAPTURE ('recapture'): a listed product keeps its demand and gains what moves to it from delisted products. Optimizing the wrong one can score below the plain margin*demand ranking. substitution_data is a table or '(SELECT ...)' with columns from_id, to_id, value: the fraction of from_id's demand that moves to to_id. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names. The last columns before row_order, guarantee, bound and gap, are the solver's certificate for that algorithm (the same on each of its rows): see the scalar members.
 
-Example: `SELECT * FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 24, algorithms := ['top_margin', 'best_of']);`
+Example: `SELECT * FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 24, demand_on_delist := 'cannibalize', algorithms := ['top_margin', 'best_of']);`
 
 ## anofox_optimize_assortment_greedy_marginal
 
-`anofox_optimize_assortment_greedy_marginal(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
+`anofox_optimize_assortment_greedy_marginal(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT, VARCHAR])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, demand_on_delist VARCHAR, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Lists products one at a time, each time adding whichever raises TOTAL captured margin most given what it takes from the products already listed. Stops early when no addition helps, even below the shelf limit: listing a pure cannibaliser loses money. MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it). Listing near-duplicates destroys value here. If instead you are DELISTING and want the demand of dropped products to flow to the survivors, use the anofox_optimize_assortment_recapture_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
+Lists products one at a time, each time adding whichever raises the TOTAL captured margin most under the chosen model, given the products already listed. Stops early when no addition helps, even below the shelf limit. MODEL: CANNIBALIZE (demand_on_delist := 'cannibalize') — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it); listing near-duplicates destroys value. MODEL: RECAPTURE (demand_on_delist := 'recapture') — each listed product keeps margin * base_demand IN FULL and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin; a high-margin, low-demand product can be worth listing purely as a recapture sink. The two models disagree, and optimizing the wrong one can score below the plain margin*demand ranking, so demand_on_delist is required and has no default; it is matched ignoring case and surrounding blanks, anything else is an error, and the result echoes it. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — a shelf limit and demand_on_delist. Returns a boolean per product, the captured margin under the chosen model and demand_on_delist. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
 
-Example: `anofox_optimize_assortment_greedy_marginal([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
+Example: `anofox_optimize_assortment_greedy_marginal([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2, 'cannibalize')`
 
 ## anofox_optimize_assortment_local_search
 
-`anofox_optimize_assortment_local_search(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
+`anofox_optimize_assortment_local_search(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT, VARCHAR])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, demand_on_delist VARCHAR, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Greedy marginal, then swaps a listed product for an unlisted one while that raises captured margin. Escapes the greedy ordering, at O(n^2) evaluations per improving pass. MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it). Listing near-duplicates destroys value here. If instead you are DELISTING and want the demand of dropped products to flow to the survivors, use the anofox_optimize_assortment_recapture_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
+Greedy marginal, then swaps a listed product for an unlisted one while that raises captured margin. Escapes the greedy ordering, at O(n^2) evaluations per improving pass, but stops at a local optimum. MODEL: CANNIBALIZE (demand_on_delist := 'cannibalize') — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it); listing near-duplicates destroys value. MODEL: RECAPTURE (demand_on_delist := 'recapture') — each listed product keeps margin * base_demand IN FULL and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin; a high-margin, low-demand product can be worth listing purely as a recapture sink. The two models disagree, and optimizing the wrong one can score below the plain margin*demand ranking, so demand_on_delist is required and has no default; it is matched ignoring case and surrounding blanks, anything else is an error, and the result echoes it. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — a shelf limit and demand_on_delist. Returns a boolean per product, the captured margin under the chosen model and demand_on_delist. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
 
-Example: `anofox_optimize_assortment_local_search([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
+Example: `anofox_optimize_assortment_local_search([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2, 'cannibalize')`
 
 ## anofox_optimize_assortment_objectives_by
 
-`anofox_optimize_assortment_objectives_by(data, item_col, margin_col, demand_col, substitution_data, shelf, group_col, algorithms)` -> table
+`anofox_optimize_assortment_objectives_by(data, item_col, margin_col, demand_col, substitution_data, shelf, demand_on_delist, group_col, algorithms)` -> table
 
-Table macro: the objectives of assortment_* per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (bound, captured_margin, gap, items_listed, proven_optimal), value, conf_low, conf_high. bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the guarantee is 'exact', else 0.0) are the solver's certificate. Same arguments as assortment_by.
+Table macro: the objectives of assortment_* per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (bound, captured_margin, gap, items_listed, proven_optimal), value, conf_low, conf_high; captured_margin under the model demand_on_delist names (required, 'cannibalize' or 'recapture'). bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the guarantee is 'exact', else 0.0) are the solver's certificate. Same arguments as assortment_by.
 
-Example: `SELECT * FROM opt_assortment_objectives_by('products', 'sku', 'margin', 'demand', 'substitution', 24);`
-
-## anofox_optimize_assortment_recapture_best_of
-
-`anofox_optimize_assortment_recapture_best_of(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
-
-Runs every recapture algorithm in this family and returns whichever recaptured the most margin. MODEL: RECAPTURE — each listed product keeps margin * base_demand IN FULL, and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin. A high-margin, low-demand product can be worth listing purely as a recapture sink, which a margin*demand ranking never selects. If instead listed products erode each other, use the anofox_optimize_assortment_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
-
-Example: `anofox_optimize_assortment_recapture_best_of([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
-
-## anofox_optimize_assortment_recapture_by
-
-`anofox_optimize_assortment_recapture_by(data, item_col, margin_col, demand_col, substitution_data, shelf, group_col, algorithms)` -> table
-
-Table macro: the shelf as one row per product (the anofox integration contract's `selection` schema, for anofox_plot): the group column, model_id (the algorithm), item, margin, demand, listed, guarantee, bound, gap. MODEL: RECAPTURE (as assortment_recapture_*): a listed product keeps its demand and gains what moves to it from delisted products. substitution_data is a table or '(SELECT ...)' with columns from_id, to_id, value: the fraction of from_id's demand that moves to to_id. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names. The last columns before row_order, guarantee, bound and gap, are the solver's certificate for that algorithm (the same on each of its rows): see the scalar members.
-
-Example: `SELECT * FROM opt_assortment_recapture_by('products', 'sku', 'margin', 'demand', 'substitution', 24, algorithms := ['top_margin', 'best_of']);`
-
-## anofox_optimize_assortment_recapture_greedy_marginal
-
-`anofox_optimize_assortment_recapture_greedy_marginal(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
-
-Lists products one at a time, each time adding whichever raises TOTAL recaptured margin most — which accounts for the demand that product stops donating to others once it is listed itself. Stops early when no addition helps, even below the shelf limit. MODEL: RECAPTURE — each listed product keeps margin * base_demand IN FULL, and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin. A high-margin, low-demand product can be worth listing purely as a recapture sink, which a margin*demand ranking never selects. If instead listed products erode each other, use the anofox_optimize_assortment_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
-
-Example: `anofox_optimize_assortment_recapture_greedy_marginal([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
-
-## anofox_optimize_assortment_recapture_local_search
-
-`anofox_optimize_assortment_recapture_local_search(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
-
-Recapture greedy, then swaps a listed product for an unlisted one while that raises recaptured margin. Escapes the greedy ordering, at O(n^2) evaluations per improving pass. MODEL: RECAPTURE — each listed product keeps margin * base_demand IN FULL, and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin. A high-margin, low-demand product can be worth listing purely as a recapture sink, which a margin*demand ranking never selects. If instead listed products erode each other, use the anofox_optimize_assortment_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
-
-Example: `anofox_optimize_assortment_recapture_local_search([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
-
-## anofox_optimize_assortment_recapture_objectives_by
-
-`anofox_optimize_assortment_recapture_objectives_by(data, item_col, margin_col, demand_col, substitution_data, shelf, group_col, algorithms)` -> table
-
-Table macro: the objectives of assortment_recapture_* per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (bound, captured_margin, gap, items_listed, proven_optimal), value, conf_low, conf_high. bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the guarantee is 'exact', else 0.0) are the solver's certificate. Same arguments as assortment_recapture_by.
-
-Example: `SELECT * FROM opt_assortment_recapture_objectives_by('products', 'sku', 'margin', 'demand', 'substitution', 24);`
-
-## anofox_optimize_assortment_recapture_top_margin
-
-`anofox_optimize_assortment_recapture_top_margin(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
-
-Lists the top products by standalone margin*base_demand, IGNORING where delisted demand would go. The obvious rule, and a poor one here: it never lists a small-demand product that would soak up a lot of orphaned demand at a high margin. Included so a search has something to beat. MODEL: RECAPTURE — each listed product keeps margin * base_demand IN FULL, and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin. A high-margin, low-demand product can be worth listing purely as a recapture sink, which a margin*demand ranking never selects. If instead listed products erode each other, use the anofox_optimize_assortment_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
-
-Example: `anofox_optimize_assortment_recapture_top_margin([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
+Example: `SELECT * FROM opt_assortment_objectives_by('products', 'sku', 'margin', 'demand', 'substitution', 24, demand_on_delist := 'recapture');`
 
 ## anofox_optimize_assortment_top_margin
 
-`anofox_optimize_assortment_top_margin(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
+`anofox_optimize_assortment_top_margin(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT, VARCHAR])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, demand_on_delist VARCHAR, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Lists the top products by standalone margin*demand, IGNORING cannibalisation. The obvious rule, and the one that overstates its own result whenever listed products substitute for each other — included so a search has something to beat. MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it). Listing near-duplicates destroys value here. If instead you are DELISTING and want the demand of dropped products to flow to the survivors, use the anofox_optimize_assortment_recapture_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
+Lists the top products by standalone margin*demand, IGNORING where demand moves: under 'cannibalize' it overstates its own result whenever listed products substitute for each other, under 'recapture' it never lists a small-demand product that would soak up orphaned demand at a high margin. The obvious rule, included so a search has something to beat. MODEL: CANNIBALIZE (demand_on_delist := 'cannibalize') — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it); listing near-duplicates destroys value. MODEL: RECAPTURE (demand_on_delist := 'recapture') — each listed product keeps margin * base_demand IN FULL and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin; a high-margin, low-demand product can be worth listing purely as a recapture sink. The two models disagree, and optimizing the wrong one can score below the plain margin*demand ranking, so demand_on_delist is required and has no default; it is matched ignoring case and surrounding blanks, anything else is an error, and the result echoes it. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — a shelf limit and demand_on_delist. Returns a boolean per product, the captured margin under the chosen model and demand_on_delist. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
 
-Example: `anofox_optimize_assortment_top_margin([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
+Example: `anofox_optimize_assortment_top_margin([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2, 'cannibalize')`
 
 ## anofox_optimize_knapsack_best_of
 
@@ -362,9 +314,9 @@ Example: `anofox_optimize_sequence_best_of([0.0,5.0,9.0,5.0,0.0,3.0,9.0,3.0,0.0]
 
 ## anofox_optimize_sequence_by
 
-`anofox_optimize_sequence_by(data, item_col, setup_data, group_col, algorithms)` -> table
+`anofox_optimize_sequence_by(data, item_col, setup_data, ignore_due, group_col, algorithms)` -> table
 
-Table macro: a sequence as one row per item in run order (the anofox integration contract's `sequence` schema, for anofox_plot): the group column, model_id (the algorithm), position, item, setup (from the item before; 0 for the first), cumulative_setup, guarantee, bound, gap. setup_data is a table or '(SELECT ...)' with columns from_id, to_id, value: the cost of running to_id right after from_id; a missing pair costs 0. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names. The last columns before row_order, guarantee, bound and gap, are the solver's certificate for that algorithm (the same on each of its rows): see the scalar members.
+Table macro: a sequence as one row per item in run order (the anofox integration contract's `sequence` schema, for anofox_plot): the group column, model_id (the algorithm), position, item, setup (from the item before; 0 for the first), cumulative_setup, guarantee, bound, gap. setup_data is a table or '(SELECT ...)' with columns from_id, to_id, value: the cost of running to_id right after from_id; a missing pair costs 0. Due dates are not part of the objective, so data with a column named due, due_date or deadline (any case) is refused with an error naming schedule_by, which weighs setups against due dates; ignore_due := true sequences it anyway. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names. The last columns before row_order, guarantee, bound and gap, are the solver's certificate for that algorithm (the same on each of its rows): see the scalar members.
 
 Example: `SELECT * FROM opt_sequence_by('stops', 'stop', 'distances', algorithms := ['nearest_neighbour', 'two_opt']);`
 
@@ -378,7 +330,7 @@ Example: `anofox_optimize_sequence_nearest_neighbour([0.0,5.0,9.0,5.0,0.0,3.0,9.
 
 ## anofox_optimize_sequence_objectives_by
 
-`anofox_optimize_sequence_objectives_by(data, item_col, setup_data, group_col, algorithms)` -> table
+`anofox_optimize_sequence_objectives_by(data, item_col, setup_data, ignore_due, group_col, algorithms)` -> table
 
 Table macro: the objective of sequencing per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (bound, gap, proven_optimal, total_setup), value, conf_low, conf_high. bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the guarantee is 'exact', else 0.0) are the solver's certificate. bound is a lower bound on total_setup. Same arguments as sequence_by.
 

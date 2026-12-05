@@ -410,7 +410,8 @@ WHERE l.model_id IS NULL OR o.model_id IS NULL OR l.bound IS DISTINCT FROM o.bou
 
 query TT
 SELECT function_name, tags['anofox.output'] FROM duckdb_functions()
-WHERE tags['anofox.contract'] = '2' AND regexp_matches(function_name, '_(pack|wave|schedule)_') ORDER BY 1;
+WHERE tags['anofox.contract'] = '2'
+  AND regexp_matches(function_name, '^(anofox_optimize|opt)_(pack|wave|schedule)_(objectives_)?by$') ORDER BY 1;
 ----
 anofox_optimize_pack_by	assignment
 anofox_optimize_pack_objectives_by	summary
@@ -439,10 +440,17 @@ WHERE tags['anofox.family'] = 'optimize'
 ----
 0
 
-# The algorithm lists match the registered solvers.
+# The algorithm lists match the registered solvers. A scalar belongs to the family with the LONGEST
+# producer prefix it starts with, so a family such as pack_vector_* is not read as pack_*.
 query I
-SELECT count(*) FROM duckdb_functions()
-WHERE function_type = 'scalar' AND regexp_matches(function_name, '^anofox_optimize_(pack|wave|schedule)_')
+WITH prod AS (SELECT regexp_extract(function_name, '^anofox_optimize_(.*)_by$', 1) AS f FROM duckdb_functions()
+              WHERE tags['anofox.contract'] = '2' AND function_name NOT LIKE '%\_objectives\_by' ESCAPE '\'
+                AND function_name LIKE 'anofox\_optimize\_%' ESCAPE '\'),
+     s AS (SELECT function_name, (SELECT arg_max(f, length(f)) FROM prod
+                                  WHERE starts_with(function_name, 'anofox_optimize_' || f || '_')) AS f
+           FROM duckdb_functions() WHERE function_type = 'scalar')
+SELECT count(*) FROM s
+WHERE f IN ('pack', 'wave', 'schedule')
   AND regexp_extract(function_name, '^anofox_optimize_(pack|wave|schedule)_(.*)$', 2) NOT IN (
     'best_fit_decreasing', 'best_of', 'bin_completion', 'first_fit_decreasing', 'local_search', 'next_fit',
     'worst_fit_decreasing', 'as_given', 'fewest_waves', 'priority_density', 'priority_first',

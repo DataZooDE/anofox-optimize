@@ -89,11 +89,12 @@ Two things to note, because both are common mistakes:
 the exponential `schedule_exact`) and returns the best result. Start there; reach for a specific member when you need a particular
 speed or behaviour.
 
-**Assortment has two families that are not interchangeable.** Use
-`opt_assortment_*` when listed products cannibalise each other, and
-`opt_assortment_recapture_*` when you are delisting and want demand to flow to
-the survivors. They take identical arguments and answer opposite questions —
-see [Choosing a Family](02-choosing-a-family.md).
+**Assortment has two models that are not interchangeable, and you must name
+one.** Every `opt_assortment_*` member takes a required fifth argument,
+`demand_on_delist`: `'cannibalize'` when listed products take demand from each
+other, `'recapture'` when you are delisting and want demand to flow to the
+survivors. They answer opposite questions on the same data — see
+[Choosing a Family](02-choosing-a-family.md).
 
 ## Checking the answer
 

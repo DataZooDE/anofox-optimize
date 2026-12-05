@@ -30,6 +30,14 @@ every summary adds the metrics `bound`, `gap` (NULL value when unknown) and
 `'1'` until the sibling contract document agrees. The tables below list the
 columns as they were at contract 1.
 
+**Tags and guards (#39).** Every producer, and every scalar member of its
+family, also carries `anofox.requires` (what the input must look like) and
+`anofox.assumes` (the model the answer is optimal or good under). The former
+`assortment_recapture_by` is now `assortment_by(…, demand_on_delist :=
+'recapture')`, with a `demand_on_delist` column before the certificate, and
+`sequence_by` refuses data with a `due`, `due_date` or `deadline` column unless
+`ignore_due := true`.
+
 ## Producers
 
 The solvers stay as they are: scalar functions over lists that return a
@@ -124,8 +132,8 @@ forms already had those columns, so they are tagged with no column change
 | Producer | Long form | Objectives (`summary`) |
 |---|---|---|
 | `knapsack_by(data, item_col, value_col, weight_col, capacity [, …])` | `selection`: item, value, weight, selected, capacity | items_selected, total_value, total_weight |
-| `sequence_by(data, item_col, setup_data [, …])` | `sequence`: position, item, setup, cumulative_setup | total_setup |
-| `assortment_by` / `assortment_recapture_by(data, item_col, margin_col, demand_col, substitution_data, shelf [, …])` | `selection`: item, margin, demand, listed | captured_margin, items_listed |
+| `sequence_by(data, item_col, setup_data [, ignore_due, …])` | `sequence`: position, item, setup, cumulative_setup | total_setup |
+| `assortment_by(data, item_col, margin_col, demand_col, substitution_data, shelf, demand_on_delist := … [, …])` | `selection`: item, margin, demand, listed, demand_on_delist | captured_margin, items_listed |
 | `portfolio_by(data, item_col, return_col, covariance_data, max_holdings, weight_cap [, …])` | `weights`: item, expected_return, weight | expected_return, holdings, sharpe, volatility |
 
 **A matrix is a pairs table with the columns `from_id, to_id, value`.**
