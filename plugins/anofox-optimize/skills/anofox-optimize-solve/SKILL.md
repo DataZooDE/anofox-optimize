@@ -168,6 +168,19 @@ FROM opt_pack_by('(SELECT * FROM items WHERE warehouse_id = 1)', 'item_id', 'siz
 <!-- /family:mckp -->
 
 <!-- family:lotsize -->
+### A production plan against a short oven day
+
+```sql
+SELECT model_id, item, period, demand, production, setup, inventory
+FROM opt_lotsize_by('lot_demand', 'lot_items', 'lot_usage', 'lot_capacity',
+                    algorithms := ['lot_for_lot', 'best_of'])
+WHERE item = 'bread' ORDER BY row_order;
+```
+
+`best_of` runs `exact` (MIP; `anofox_optimize_time_limit` applies) and both
+heuristics. `exact` is refused above 5000 variables; `best_of` then returns the
+better heuristic plan with guarantee `'heuristic'`. Pass `backlog_cost := ...`
+to allow late delivery instead of an `'infeasible'` result.
 <!-- /family:lotsize -->
 
 <!-- family:transport -->

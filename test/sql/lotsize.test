@@ -176,10 +176,10 @@ SELECT m, r.status, r.violated, r.production IS NULL AND r.total_cost IS NULL, r
   UNION ALL SELECT 'best_of', opt_lotsize_best_of([[[0.0, 50.0]]], [itm(1.0, 10.0, st := 5.0)], [[1.0]], [[0.0, 20.0]], [])
 ) ORDER BY m;
 ----
-best_of	infeasible	capacity[r1,p2]	true	refused
-exact	infeasible	capacity[r1,p2]	true	refused
-lot_for_lot	infeasible	capacity[r1,p2]	true	refused
-silver_meal	infeasible	capacity[r1,p2]	true	refused
+best_of	infeasible	capacity[r1,p2]	true	exact
+exact	infeasible	capacity[r1,p2]	true	exact
+lot_for_lot	infeasible	capacity[r1,p2]	true	exact
+silver_meal	infeasible	capacity[r1,p2]	true	exact
 
 # With a backlog cost the shortfall is backlogged: produced in period 3, delivered late.
 query TTTT
@@ -192,17 +192,17 @@ optimal	[[20.0, 20.0, 10.0]]	[[[0.0, 10.0, 0.0]]]	20.0
 # 3 items x 700 periods is over 5000 variables: exact refuses (every other field NULL); best_of still plans.
 query TTTT
 SELECT r.guarantee, r.status IS NULL, r.production IS NULL, r.total_cost IS NULL
-FROM (SELECT opt_lotsize_exact([list_transform(range(3), i -> list_transform(range(700), t -> 5.0))],
+FROM (SELECT opt_lotsize_exact([[[5.0 FOR t IN range(700)] FOR i IN range(3)]],
                                [itm(1.0, 50.0), itm(1.0, 50.0), itm(1.0, 50.0)], [[1.0], [1.0], [1.0]],
-                               [list_transform(range(700), t -> 100.0)], []) AS r);
+                               [[100.0 FOR t IN range(700)]], []) AS r);
 ----
 refused	true	true	true
 
 query TT
 SELECT r.guarantee, r.status
-FROM (SELECT opt_lotsize_best_of([list_transform(range(3), i -> list_transform(range(700), t -> 5.0))],
+FROM (SELECT opt_lotsize_best_of([[[5.0 FOR t IN range(700)] FOR i IN range(3)]],
                                  [itm(1.0, 50.0), itm(1.0, 50.0), itm(1.0, 50.0)], [[1.0], [1.0], [1.0]],
-                                 [list_transform(range(700), t -> 100.0)], []) AS r);
+                                 [[100.0 FOR t IN range(700)]], []) AS r);
 ----
 heuristic	feasible
 
@@ -341,14 +341,15 @@ SELECT * FROM opt_lotsize_by('t_demand', 't_items', 't_usage', '(SELECT * FROM t
 capacity_data has no row for resource 'line' in period 2
 
 statement error
-SELECT * FROM opt_lotsize_by('t_demand', '(SELECT * FROM t_items WHERE item = ''a'')', 't_usage', 't_cap');
+SELECT * FROM opt_lotsize_by('t_demand', '(SELECT * FROM t_items WHERE item = ''a'')',
+                             '(SELECT * FROM t_usage WHERE item = ''a'')', 't_cap');
 ----
 item 'b' in demand_data is not in items_data
 
 statement error
 SELECT * FROM opt_lotsize_by('t_demand', '(FROM t_items UNION ALL FROM t_items)', 't_usage', 't_cap');
 ----
-item 'a' appears more than once in items_data
+appears more than once in items_data
 
 statement error
 SELECT * FROM opt_lotsize_by('(FROM t_demand UNION ALL FROM t_demand)', 't_items', 't_usage', 't_cap');

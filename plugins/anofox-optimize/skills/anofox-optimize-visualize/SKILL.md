@@ -76,6 +76,17 @@ SELECT anofox_plot(t) FROM opt_schedule_objectives_by('jobs', 'job', 'minutes', 
 <!-- /family:mckp -->
 
 <!-- family:lotsize -->
+`lotsize_by` produces the contract's new `plan` schema (one row per item,
+period and scenario: demand, dependent_demand, production, setup, inventory,
+backlog, status, violated, guarantee, bound, gap); anofox-visualization does not
+plot it yet. `opt_lotsize_objectives_by` produces `summary`, including
+`utilization[<resource>,p<period>]` metrics.
+
+```sql
+SELECT period, sum(production) AS made, sum(inventory) AS held
+FROM opt_lotsize_by('lot_demand', 'lot_items', 'lot_usage', 'lot_capacity')
+GROUP BY period ORDER BY period;
+```
 <!-- /family:lotsize -->
 
 <!-- family:transport -->

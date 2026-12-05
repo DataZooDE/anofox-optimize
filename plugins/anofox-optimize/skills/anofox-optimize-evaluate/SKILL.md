@@ -288,6 +288,26 @@ is the k-th job to run.
 <!-- /family:mckp -->
 
 <!-- family:lotsize -->
+### Lot sizing: check the plan, not just the cost
+
+The capacity of each resource and period holds when, per item, usage times
+production plus the setup time is summed in item order in doubles:
+
+```sql
+SELECT p.model_id, p.period,
+       list_sum(list(u.time_per_unit * p.production + CASE WHEN p.setup THEN i.setup_time ELSE 0 END
+                     ORDER BY p.item)) <= any_value(c.available) AS within_capacity
+FROM opt_lotsize_by('lot_demand', 'lot_items', 'lot_usage', 'lot_capacity', algorithms := ['lot_for_lot']) p
+JOIN lot_items i USING (item) JOIN lot_usage u USING (item)
+JOIN lot_capacity c ON c.resource = u.resource AND c.period = p.period
+GROUP BY ALL ORDER BY p.period;
+```
+
+`capacity_dual` is the saving per extra unit of capacity in the LP with the
+setups fixed at the plan, not a property of the integer problem. The
+heuristics' `bound` is the LP relaxation, weak for setups: a large gap there
+says little. `status = 'not_found'` from a heuristic does not prove there is no
+plan; `'infeasible'` does (guarantee `'exact'`).
 <!-- /family:lotsize -->
 
 <!-- family:transport -->

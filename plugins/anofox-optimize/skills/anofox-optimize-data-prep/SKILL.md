@@ -171,6 +171,28 @@ SELECT count(*) FILTER (WHERE from_id IS NULL) AS first_job_setups FROM my_chang
 <!-- /family:mckp -->
 
 <!-- family:lotsize -->
+### Lot sizing tables — `lotsize_by`
+
+`opt_lotsize_by(demand_data, items_data, usage_data, capacity_data [, bom_data, scenario_col, backlog_cost, algorithms])`
+reads fixed column names:
+
+| table | columns |
+|---|---|
+| `demand_data` | `item, period, qty` (+ the `scenario_col` column); a missing row is 0 |
+| `items_data` | `item, holding_cost, setup_cost`, optional `setup_time, min_lot, max_lot, lot_multiple, initial_inventory, backlog_cost` |
+| `usage_data` | `item, resource, time_per_unit` |
+| `capacity_data` | `resource, period, available`: a row for every resource and period, a missing one raises |
+| `bom_data` | `parent_material_id, child_material_id, quantity_per` (anofox-similarity's shape; a cycle raises) |
+
+Items are ordered by id and periods by value. A missing capacity is never read
+as 0: give 0 explicitly for a resource that is down.
+
+```sql
+-- every resource needs a capacity row in every period: find the gaps before solving
+SELECT u.resource, d.period FROM (SELECT DISTINCT resource FROM lot_usage) u
+CROSS JOIN (SELECT DISTINCT period FROM lot_demand) d
+ANTI JOIN lot_capacity c ON c.resource = u.resource AND c.period = d.period;
+```
 <!-- /family:lotsize -->
 
 <!-- family:transport -->
