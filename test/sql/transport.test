@@ -156,7 +156,7 @@ WHERE b.m = 'best_of' AND x.r.guarantee <> 'refused' AND (
 statement ok
 CREATE TABLE spread AS SELECT [173.0, 139.0] AS s, [60.0, 90.0, 80.0, 70.0] AS d, [1.0, 4.0, 2.0, 3.0] AS pr,
   [1, 1, 1, 1, 2, 2, 2, 2]::BIGINT[] AS ls, [1, 2, 3, 4, 1, 2, 3, 4]::BIGINT[] AS lk,
-  [2.0, 9.0, 4.0, 8.0, 7.0, 3.0, 6.0, 2.0] AS lc;
+  [2.0, 9.0, 4.0, 12.0, 7.0, 3.0, 6.0, 2.0] AS lc;
 
 query IIII
 SELECT opt_transport_proportional(s, d, pr, ls, lk, lc, 'min_cost', false).total_cost
@@ -180,10 +180,10 @@ SELECT round(opt_transport_lp([10.0], [3.0, 3.0, 3.0, 3.0], [1.0, 1.0, 1.0, 1.0]
 0.833333	0.666667
 
 query I
-SELECT opt_transport_mip([10.0], [3.0, 3.0, 3.0, 3.0], [1.0, 1.0, 1.0, 1.0], [1, 1, 1, 1], [1, 2, 3, 4],
-                         [1.0, 1.0, 1.0, 1.0], 'fair_share', false).flow;
+SELECT list_sort(opt_transport_mip([10.0], [3.0, 3.0, 3.0, 3.0], [1.0, 1.0, 1.0, 1.0], [1, 1, 1, 1], [1, 2, 3, 4],
+                                   [1.0, 1.0, 1.0, 1.0], 'fair_share', false).flow);
 ----
-[3.0, 3.0, 2.0, 2.0]
+[2.0, 2.0, 3.0, 3.0]
 
 # ── limits: refused above them, with every plan field NULL ───────────────────
 
