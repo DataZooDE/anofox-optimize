@@ -44,6 +44,13 @@ with a short day 3) the total costs are 1050 (`lot_for_lot`), 761
 there by an independent SQL dynamic program. The uncapacitated Wagner-Whitin
 cost of the same items is 582: the short oven day costs 111.
 
+On the bicycle of the same file (a bicycle from a frame and two wheels, 4
+periods, a wheel shop of 40 a period) the costs are 840 (`lot_for_lot`), 500
+(`silver_meal_capacitated`) and 480 (`exact`, `best_of`), proven there by an SQL
+enumeration of every bicycle plan with its cheapest frame and wheel plans. The
+wheels a bicycle lot draws are `dependent_demand` in the wheel's own period, so
+the wheel shop caps how many bicycles can be made at once.
+
 The heuristics can fail where a plan exists (`status = 'not_found'`, guarantee
 `'heuristic'`): items planned first can take capacity a later item needs.
 `'infeasible'` is only reported when it is proven (by the MIP, or for a

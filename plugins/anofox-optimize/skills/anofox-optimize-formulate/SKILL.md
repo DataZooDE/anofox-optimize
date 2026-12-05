@@ -248,6 +248,9 @@ demand may be late but is cleared by the last period. Members:
 `opt_lotsize_silver_meal_capacitated` (heuristic, plans items one at a time,
 can fail where a plan exists: `status = 'not_found'`), `opt_lotsize_exact`
 (MIP, refused above 5000 variables), `opt_lotsize_best_of`. On the bakery fixture: 1050, 761, 693, 693.
+A BOM makes a parent's production draw `quantity_per` of each child in the same
+period (`dependent_demand`), inside the model; a cyclic BOM raises. On the
+bicycle (frame + 2 wheels) of `test/sql/usecase_lotsize.test`: 840, 500, 480, 480.
 
 ```sql
 SELECT r.total_cost, r.status, r.guarantee

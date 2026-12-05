@@ -282,7 +282,7 @@ WHERE metric = 'total_cost' ORDER BY model_id;
 best_of	480.0	true
 exact	480.0	true
 lot_for_lot	840.0	false
-silver_meal_capacitated	SM_COST	false
+silver_meal_capacitated	500.0	false
 
 # Dependent demand is inside the model for every member: a child's draw is quantity_per x its parent's production
 # in the same period, the child's balance carries it, and no child is ever short of it.

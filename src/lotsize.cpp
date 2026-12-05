@@ -359,8 +359,6 @@ Instance Parse(const Value &demand_v, const Value &items_v, const Value &usage_v
 		}
 		if (!any) {
 			in.bom.clear();
-		} else {
-			throw InvalidInputException("lotsize: a BOM is not supported yet (#41 phase 2). Pass [] or NULL.");
 		}
 	}
 	in.order = BomOrder(in);
