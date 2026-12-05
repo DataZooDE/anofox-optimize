@@ -1,0 +1,321 @@
+# name: test/sql/usecase_guarantee.test
+# description: #38 use case — every answer is a checkable claim: guarantee, bound, gap
+# group: [anofox_optimize]
+
+require anofox_optimize
+
+# ══ 1. Pallet loading: Falkenauer triplets, optimum 20 by construction ══════
+#
+# 20 pallets of capacity 1000, each filled EXACTLY by three boxes, every box
+# strictly between a quarter and a half of a pallet (so no pallet ever holds
+# more than three). The boxes are shuffled. 60 boxes summing to 20000 need at
+# least ceil(20000 / 1000) = 20 pallets, and the construction shows 20 suffice:
+# the optimum is 20, independently of any solver. The certificate's bound is
+# that L1 bound, and only a member that reaches it may call itself exact.
+
+statement ok
+CREATE TABLE triplets AS
+WITH p AS (SELECT p, 400 + (p * 37) % 91 AS a FROM range(0, 20) t(p)),
+     t AS (SELECT p, a, (1000 - a) // 2 + (p * 7) % 5 AS x FROM p)
+SELECT p AS pallet, unnest([a, x, 1000 - a - x])::DOUBLE AS size FROM t;
+
+statement ok
+CREATE TABLE boxes AS
+SELECT row_number() OVER (ORDER BY hash(pallet * 1000 + size)) AS box, size FROM triplets;
+
+# The construction: 60 boxes, each in (250, 500), every pallet exactly full.
+query IIII
+SELECT count(*), min(size) > 250, max(size) < 500, sum(size) FROM boxes;
+----
+60	true	true	20000.0
+
+query I
+SELECT count(*) FROM (SELECT pallet, sum(size) AS load FROM triplets GROUP BY pallet) WHERE load <> 1000;
+----
+0
+
+statement ok
+CREATE TABLE packed AS
+FROM opt_pack_objectives_by('boxes', 'box', 'size', 1000.0,
+    algorithms := ['best_fit_decreasing', 'best_of', 'bin_completion', 'first_fit_decreasing', 'local_search',
+                   'next_fit', 'worst_fit_decreasing']);
+
+statement ok
+CREATE TABLE packed_wide AS PIVOT packed ON metric USING any_value(value) GROUP BY model_id;
+
+# Every member: bound 20 (the L1 bound), never below it, exact exactly when it
+# reaches 20, and gap = (bins - 20) / bins.
+query I
+SELECT count(*) FROM packed_wide
+WHERE bound <> 20 OR bins_used < 20
+   OR (proven_optimal = 1.0) <> (bins_used = 20)
+   OR abs(gap - (bins_used - 20) / bins_used) > 1e-12;
+----
+0
+
+# The spread the certificate has to tell apart: next_fit and the greedy
+# decreasing members are far from the optimum, bin_completion and best_of
+# reach it.
+query TRRR
+SELECT model_id, bins_used, round(gap, 4), proven_optimal FROM packed_wide ORDER BY model_id;
+----
+best_fit_decreasing	24.0	0.1667	0.0
+best_of	20.0	0.0	1.0
+bin_completion	20.0	0.0	1.0
+first_fit_decreasing	24.0	0.1667	0.0
+local_search	23.0	0.1304	0.0
+next_fit	25.0	0.2	0.0
+worst_fit_decreasing	24.0	0.1667	0.0
+
+# The long form carries the same claim on every row, right before row_order.
+query TTRR
+SELECT DISTINCT model_id, guarantee, bound, round(gap, 4)
+FROM opt_pack_by('boxes', 'box', 'size', 1000.0, algorithms := ['next_fit', 'bin_completion']) ORDER BY 1;
+----
+bin_completion	exact	20.0	0.0
+next_fit	heuristic	20.0	0.2
+
+# The scalar struct ends with the three fields.
+query TTRR
+WITH l AS (SELECT list(size ORDER BY box) AS s FROM boxes),
+     r AS (SELECT opt_pack_first_fit_decreasing(s, 1000.0) AS r FROM l)
+SELECT struct_keys(r)[-3:], r.guarantee, r.bound, round(r.gap, 4) FROM r;
+----
+[guarantee, bound, gap]	heuristic	20.0	0.1667
+
+# Feasibility of the exact claim, by the ordered list_sum rule.
+query I
+WITH l AS (FROM opt_pack_by('boxes', 'box', 'size', 1000.0, algorithms := ['bin_completion']))
+SELECT count(*) FROM (SELECT bin, list_sum(list(size ORDER BY item)) AS load FROM l GROUP BY bin) WHERE load > 1000.0;
+----
+0
+
+# ══ 2. Courier knapsack: past the DP's limits the answer says so ════════════
+#
+# 3000 parcels for one courier van; weights in units of 1e-5 t, so finer than
+# the DP's finest scale (1e-4), and a DP memory budget of 1MB. The DP cannot
+# prove anything here: the result must be 'heuristic', never 'exact', with
+# the Dantzig bound (the LP relaxation, items by value per weight, the
+# critical item taken fractionally) as its proven upper bound.
+
+statement ok
+CREATE TABLE parcels AS
+SELECT i AS parcel, ((1 + hash(i) % 999) * 1e-5)::DOUBLE AS t,
+       (5 + hash(i + 100000) % 50 + ((1 + hash(i) % 999) // 20))::DOUBLE AS revenue
+FROM range(0, 3000) r(i);
+
+statement ok
+SET anofox_optimize_knapsack_max_memory = '1MB';
+
+statement ok
+CREATE TABLE van AS
+WITH l AS (SELECT list(revenue ORDER BY parcel) AS v, list(t ORDER BY parcel) AS w FROM parcels)
+SELECT opt_knapsack_best_of(v, w, 1.5) AS b, opt_knapsack_greedy_ratio(v, w, 1.5) AS r,
+       opt_knapsack_greedy_value(v, w, 1.5) AS gv FROM l;
+
+# The Dantzig bound, recomputed here with window sums.
+statement ok
+CREATE TABLE dantzig AS
+WITH o AS (SELECT revenue, t, sum(t) OVER (ORDER BY revenue / t DESC, parcel ROWS UNBOUNDED PRECEDING) AS cum
+           FROM parcels WHERE t <= 1.5 AND revenue > 0)
+SELECT sum(CASE WHEN cum <= 1.5 THEN revenue
+                WHEN cum - t < 1.5 THEN revenue * (1.5 - (cum - t)) / t
+                ELSE 0 END) AS bound FROM o;
+
+query TTT
+SELECT b.guarantee, r.guarantee, gv.guarantee FROM van;
+----
+heuristic	heuristic	heuristic
+
+query IIII
+SELECT abs(b.bound - (FROM dantzig)) <= 1e-9 * (FROM dantzig),
+       abs(r.bound - (FROM dantzig)) <= 1e-9 * (FROM dantzig),
+       b.bound >= b.total_value AND b.gap > 0,
+       abs(b.gap - (b.bound - b.total_value) / greatest(abs(b.total_value), 1)) < 1e-12
+FROM van;
+----
+1	1	1	1
+
+# Feasible in doubles, item order, no tolerance; and the weak member is weaker.
+query II
+WITH w AS (SELECT list(t ORDER BY parcel) AS w FROM parcels),
+     sel AS (SELECT list_sum([w[i] FOR i IN range(1, len(w) + 1) IF b.selected[i]]) AS load FROM van, w)
+SELECT load <= 1.5, (SELECT gv.total_value < b.total_value FROM van) FROM sel;
+----
+true	true
+
+# The long form says the same, on every row.
+query TI
+SELECT DISTINCT guarantee, bound >= 0 FROM opt_knapsack_by('parcels', 'parcel', 'revenue', 't', 1.5);
+----
+heuristic	true
+
+query T
+SELECT any_value(value) FROM opt_knapsack_objectives_by('parcels', 'parcel', 'revenue', 't', 1.5) WHERE metric = 'proven_optimal';
+----
+0.0
+
+statement ok
+RESET anofox_optimize_knapsack_max_memory;
+
+# The description no longer hides the fallback.
+query I
+SELECT count(*) FROM duckdb_functions() WHERE function_name = 'opt_knapsack_best_of'
+AND contains(description, 'heuristic') AND NOT contains(description, 'silently');
+----
+1
+
+# ══ 3. Small integer instances are proven: exact, gap 0 ═════════════════════
+
+# The south depot, capacity 20: the optimum 36 found by trying every subset.
+statement ok
+CREATE TABLE crates AS SELECT * FROM (VALUES
+    (0, 11.0, 2.0), (1, 27.0, 19.0), (2, 18.0, 10.0), (3, 18.0, 10.0), (4, 2.0, 7.0)) t(k, val, kg);
+
+query R
+SELECT max(tv) FROM (SELECT mask, sum(val) AS tv, sum(kg) AS tw FROM crates, range(0, 32) m(mask)
+                     WHERE (mask >> k) & 1 = 1 GROUP BY mask) WHERE tw <= 20;
+----
+36.0
+
+query RTRR
+WITH l AS (SELECT list(val ORDER BY k) AS v, list(kg ORDER BY k) AS w FROM crates)
+SELECT opt_knapsack_best_of(v, w, 20.0).total_value, opt_knapsack_best_of(v, w, 20.0).guarantee,
+       opt_knapsack_best_of(v, w, 20.0).bound, opt_knapsack_best_of(v, w, 20.0).gap FROM l;
+----
+36.0	exact	36.0	0.0
+
+# The greedy members are heuristic, with a bound above the optimum.
+query TTII
+WITH l AS (SELECT list(val ORDER BY k) AS v, list(kg ORDER BY k) AS w FROM crates)
+SELECT opt_knapsack_greedy_ratio(v, w, 20.0).guarantee, opt_knapsack_greedy_value(v, w, 20.0).guarantee,
+       opt_knapsack_greedy_ratio(v, w, 20.0).bound >= 36, opt_knapsack_greedy_value(v, w, 20.0).gap > 0 FROM l;
+----
+heuristic	heuristic	1	1
+
+# Packing: 8 + 1 and 4 in bins of 10 is 2 bins, the L1 bound.
+query TRR
+SELECT r.guarantee, r.bound, r.gap FROM (SELECT opt_pack_first_fit_decreasing([4.0, 8.0, 1.0], 10.0) AS r);
+----
+exact	2.0	0.0
+
+# An empty instance is trivially optimal.
+query TR
+SELECT r.guarantee, r.gap FROM (SELECT opt_pack_next_fit([]::DOUBLE[], 10.0) AS r);
+----
+exact	0.0
+
+# Scheduling: 6 jobs with sequence-dependent setups. The optimum is found here
+# by trying all 720 orders; schedule_exact must claim exactly that, and every
+# heuristic's bound must be a valid lower bound on it.
+statement ok
+CREATE TABLE line AS
+SELECT i AS job, (4 + (i * 3) % 5)::DOUBLE AS p, (8 + 6 * i)::DOUBLE AS due, (1 + i % 3)::DOUBLE AS w
+FROM range(0, 6) t(i);
+
+statement ok
+CREATE TABLE line_setups AS
+SELECT CASE WHEN a = 0 THEN NULL ELSE a - 1 END AS from_id, b - 1 AS to_id,
+       CASE WHEN a = 0 THEN 1.0 ELSE (1 + (a * 7 + b * 3) % 4)::DOUBLE END AS value
+FROM range(0, 7) x(a), range(1, 7) y(b) WHERE a <> b;
+
+statement ok
+CREATE TABLE line_optimum AS
+WITH RECURSIVE s(last, seen, clock, cost) AS (
+    SELECT l.job, [l.job], st.value + l.p, l.w * greatest(st.value + l.p - l.due, 0)
+    FROM line l JOIN line_setups st ON st.from_id IS NULL AND st.to_id = l.job
+    UNION ALL
+    SELECT l.job, list_append(s.seen, l.job), s.clock + st.value + l.p,
+           s.cost + l.w * greatest(s.clock + st.value + l.p - l.due, 0)
+    FROM s JOIN line l ON NOT list_contains(s.seen, l.job)
+    JOIN line_setups st ON st.from_id = s.last AND st.to_id = l.job)
+SELECT min(cost) AS optimum FROM s WHERE len(seen) = 6;
+
+statement ok
+CREATE TABLE line_claims AS
+PIVOT (FROM opt_schedule_objectives_by('line', 'job', 'p', 'due', 'w', setup_data := 'line_setups',
+           algorithms := ['atcs', 'best_of', 'edd', 'exact', 'local_search', 'wspt']))
+ON metric USING any_value(value) GROUP BY model_id;
+
+query RRRR
+SELECT optimum, any_value(total_weighted_tardiness) FILTER (model_id = 'exact'),
+       any_value(bound) FILTER (model_id = 'exact'), any_value(gap) FILTER (model_id = 'exact')
+FROM line_claims, line_optimum GROUP BY optimum;
+----
+21.0	21.0	21.0	0.0
+
+query I
+SELECT count(*) FROM line_claims, line_optimum
+WHERE bound > optimum + 1e-9 OR total_weighted_tardiness < bound - 1e-9 OR bound IS NULL
+   OR (proven_optimal = 1.0) <> (gap = 0);
+----
+0
+
+# At least one heuristic is measurably above the optimum and says so.
+query I
+SELECT count(*) > 0 FROM line_claims WHERE proven_optimal = 0.0 AND gap > 0.1;
+----
+true
+
+# Sequencing: 8 stops, the cheapest open path found here by trying every
+# order; every member's bound (minimum incoming setups) is at most that.
+statement ok
+CREATE TABLE stops AS SELECT i AS stop FROM range(0, 8) t(i);
+
+statement ok
+CREATE TABLE legs AS
+SELECT a AS from_id, b AS to_id, round(abs(sin(a * 3 + b)) * 10, 3) AS value
+FROM range(0, 8) x(a), range(0, 8) y(b) WHERE a <> b;
+
+statement ok
+CREATE TABLE legs_optimum AS
+WITH RECURSIVE p(last, seen, cost) AS (
+    SELECT stop, [stop], 0.0::DOUBLE FROM stops
+    UNION ALL
+    SELECT s.stop, list_append(p.seen, s.stop), p.cost + d.value
+    FROM p JOIN stops s ON NOT list_contains(p.seen, s.stop)
+    JOIN legs d ON d.from_id = p.last AND d.to_id = s.stop)
+SELECT min(cost) AS optimum FROM p WHERE len(seen) = 8;
+
+query I
+WITH c AS (PIVOT (FROM opt_sequence_objectives_by('stops', 'stop', 'legs',
+                      algorithms := ['as_given', 'best_of', 'nearest_neighbour', 'two_opt']))
+           ON metric USING any_value(value) GROUP BY model_id)
+SELECT count(*) FROM c, legs_optimum
+WHERE bound IS NULL OR bound > optimum + 1e-9 OR total_setup < bound - 1e-9 OR bound <= 0;
+----
+0
+
+# Waves: 5 orders, the optimum priority-weighted mean wave found by trying
+# every assignment of orders to waves (5^5), feasibility by the ordered
+# list_sum rule; every member's bound is at most that optimum.
+statement ok
+CREATE TABLE orders AS SELECT * FROM (VALUES
+    (1, 3.0, 1.0), (2, 4.0, 5.0), (3, 5.0, 1.0), (4, 2.0, 4.0), (5, 6.0, 2.0)) t(o, lines, prio);
+
+statement ok
+CREATE TABLE orders_optimum AS
+WITH a AS (SELECT m, o, lines, prio, (m // CAST(pow(5, o - 1) AS BIGINT)) % 5 + 1 AS wave
+           FROM orders, range(0, 3125) r(m)),
+     feasible AS (SELECT m FROM (SELECT m, wave, list_sum(list(lines ORDER BY o)) AS load FROM a GROUP BY m, wave)
+                  GROUP BY m HAVING max(load) <= 7.0)
+SELECT min(avg_w) AS optimum FROM (SELECT m, sum(wave * prio) / sum(prio) AS avg_w FROM a
+                                   WHERE m IN (FROM feasible) GROUP BY m);
+
+query I
+WITH c AS (PIVOT (FROM opt_wave_objectives_by('orders', 'o', 'lines', 'prio', 7.0,
+                      algorithms := ['as_given', 'best_of', 'fewest_waves', 'priority_density', 'priority_first']))
+           ON metric USING any_value(value) GROUP BY model_id)
+SELECT count(*) FROM c, orders_optimum
+WHERE bound IS NULL OR bound > optimum + 1e-9 OR avg_weighted_wave < bound - 1e-9 OR bound < 1;
+----
+0
+
+# Assortment and portfolio prove nothing: heuristic, no bound.
+query TTTT
+SELECT r.guarantee, r.bound IS NULL, p.guarantee, p.bound IS NULL
+FROM (SELECT opt_assortment_best_of([5.0, 4.0], [100.0, 90.0], [0.0, 0.6, 0.6, 0.0], 1) AS r),
+     (SELECT opt_portfolio_best_of([0.12, 0.10, 0.10], [0.04, 0.036, -0.01, 0.036, 0.04, -0.01, -0.01, -0.01, 0.04],
+                                   2, 0.6) AS p);
+----
+heuristic	true	heuristic	true

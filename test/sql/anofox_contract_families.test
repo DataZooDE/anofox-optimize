@@ -68,6 +68,9 @@ value	DOUBLE
 weight	DOUBLE
 selected	BOOLEAN
 capacity	DOUBLE
+guarantee	VARCHAR
+bound	DOUBLE
+gap	DOUBLE
 row_order	BIGINT
 
 query TT
@@ -79,6 +82,9 @@ position	BIGINT
 item	VARCHAR
 setup	DOUBLE
 cumulative_setup	DOUBLE
+guarantee	VARCHAR
+bound	DOUBLE
+gap	DOUBLE
 row_order	BIGINT
 
 query TT
@@ -89,6 +95,9 @@ item	INTEGER
 margin	DOUBLE
 demand	DOUBLE
 listed	BOOLEAN
+guarantee	VARCHAR
+bound	DOUBLE
+gap	DOUBLE
 row_order	BIGINT
 
 query TT
@@ -99,6 +108,9 @@ item	INTEGER
 margin	DOUBLE
 demand	DOUBLE
 listed	BOOLEAN
+guarantee	VARCHAR
+bound	DOUBLE
+gap	DOUBLE
 row_order	BIGINT
 
 query TT
@@ -108,6 +120,9 @@ model_id	VARCHAR
 item	VARCHAR
 expected_return	DOUBLE
 weight	DOUBLE
+guarantee	VARCHAR
+bound	DOUBLE
+gap	DOUBLE
 row_order	BIGINT
 
 query TT
@@ -139,7 +154,10 @@ query TTR
 SELECT model_id, metric, value FROM opt_knapsack_objectives_by('ship', 'id', 'val', 'kg', 6.0, algorithms := ['exact'])
 ORDER BY metric;
 ----
+exact	bound	11.0
+exact	gap	0.0
 exact	items_selected	2.0
+exact	proven_optimal	1.0
 exact	total_value	11.0
 exact	total_weight	6.0
 
@@ -363,8 +381,9 @@ SELECT * FROM opt_sequence_by('stops', 'stop', '(SELECT NULL AS from_id, ''a'' A
 ----
 <REGEX>:.*opt_sequence_by: setup_data has a NULL from_id.*
 
-# The long forms' columns are their contract schema plus model_id, the group column and row_order, nothing else:
-# anofox_plot facets by any other column with more than one value.
+# The long forms' columns are their contract schema plus model_id, the group column, the certificate (guarantee,
+# bound, gap: one value per algorithm) and row_order, nothing else: anofox_plot facets by any other column with more
+# than one value.
 query TT
 WITH c AS (
     SELECT 'knapsack' AS f, column_name FROM (DESCRIBE SELECT * FROM opt_knapsack_by('crates', 'crate', 'val', 'kg', 20.0, group_col := 'depot'))
@@ -373,7 +392,7 @@ WITH c AS (
     UNION ALL SELECT 'assortment_recapture', column_name FROM (DESCRIBE SELECT * FROM opt_assortment_recapture_by('prods', 'sku', 'margin', 'demand', 'subst', 2, group_col := 'sku'))
     UNION ALL SELECT 'portfolio', column_name FROM (DESCRIBE SELECT * FROM opt_portfolio_by('assets', 'ticker', 'ret', 'cov', 2, 0.6, group_col := 'ticker')))
 SELECT f, string_agg(column_name, ', ' ORDER BY column_name) FROM c
-WHERE column_name NOT IN ('model_id', 'row_order', 'depot', 'stop', 'sku', 'ticker')
+WHERE column_name NOT IN ('model_id', 'row_order', 'depot', 'stop', 'sku', 'ticker', 'guarantee', 'bound', 'gap')
 GROUP BY f ORDER BY f;
 ----
 assortment	demand, item, listed, margin
@@ -382,12 +401,50 @@ knapsack	capacity, item, selected, value, weight
 portfolio	expected_return, item, weight
 sequence	cumulative_setup, item, position, setup
 
+# ── the certificate (#38) ────────────────────────────────────────────────────
+
+# Every long form ends with guarantee, bound, gap, then row_order.
+query TT
+WITH c AS (
+    SELECT 'knapsack' AS f, column_name, row_number() OVER () AS k FROM (DESCRIBE FROM opt_knapsack_by('ship', 'id', 'val', 'kg', 6.0))
+    UNION ALL SELECT 'sequence', column_name, row_number() OVER () FROM (DESCRIBE FROM opt_sequence_by('stops', 'stop', 'dist'))
+    UNION ALL SELECT 'assortment', column_name, row_number() OVER () FROM (DESCRIBE FROM opt_assortment_by('prods', 'sku', 'margin', 'demand', 'subst', 2))
+    UNION ALL SELECT 'portfolio', column_name, row_number() OVER () FROM (DESCRIBE FROM opt_portfolio_by('assets', 'ticker', 'ret', 'cov', 2, 0.6)))
+SELECT f, list(column_name ORDER BY k)[-4:]::VARCHAR FROM c GROUP BY f ORDER BY f;
+----
+assortment	[guarantee, bound, gap, row_order]
+knapsack	[guarantee, bound, gap, row_order]
+portfolio	[guarantee, bound, gap, row_order]
+sequence	[guarantee, bound, gap, row_order]
+
+# Every summary reports bound, gap and proven_optimal; assortment and portfolio prove nothing.
+query TTRR
+WITH s AS (
+    SELECT 'knapsack' AS f, metric, value FROM opt_knapsack_objectives_by('ship', 'id', 'val', 'kg', 6.0)
+    UNION ALL SELECT 'sequence', metric, value FROM opt_sequence_objectives_by('stops', 'stop', 'dist')
+    UNION ALL SELECT 'assortment', metric, value FROM opt_assortment_objectives_by('prods', 'sku', 'margin', 'demand', 'subst', 2)
+    UNION ALL SELECT 'portfolio', metric, value FROM opt_portfolio_objectives_by('assets', 'ticker', 'ret', 'cov', 2, 0.6))
+SELECT f, metric, value, count(*) FROM s WHERE metric IN ('bound', 'gap', 'proven_optimal') GROUP BY ALL ORDER BY f, metric;
+----
+assortment	bound	NULL	1
+assortment	gap	NULL	1
+assortment	proven_optimal	0.0	1
+knapsack	bound	11.0	1
+knapsack	gap	0.0	1
+knapsack	proven_optimal	1.0	1
+portfolio	bound	NULL	1
+portfolio	gap	NULL	1
+portfolio	proven_optimal	0.0	1
+sequence	bound	6.0	1
+sequence	gap	0.25	1
+sequence	proven_optimal	0.0	1
+
 # ── discovery ────────────────────────────────────────────────────────────────
 
 # Every long form produces a contract schema (selection, sequence, weights), every objectives a summary.
 query TT
 SELECT function_name, tags['anofox.output'] FROM duckdb_functions()
-WHERE tags['anofox.contract'] = '1' AND function_name LIKE 'opt\_%' ESCAPE '\' ORDER BY 1;
+WHERE tags['anofox.contract'] = '2' AND function_name LIKE 'opt\_%' ESCAPE '\' ORDER BY 1;
 ----
 opt_assortment_by	selection
 opt_assortment_objectives_by	summary
@@ -408,7 +465,7 @@ opt_wave_objectives_by	summary
 
 query TT
 SELECT function_name, tags['anofox.output'] FROM duckdb_functions()
-WHERE tags['anofox.contract'] = '1' AND tags['anofox.family'] = 'optimize'
+WHERE tags['anofox.contract'] = '2' AND tags['anofox.family'] = 'optimize'
   AND regexp_matches(function_name, '^anofox_optimize_(knapsack|sequence|assortment|assortment_recapture|portfolio)_by$')
 ORDER BY 1;
 ----
@@ -421,7 +478,7 @@ anofox_optimize_sequence_by	sequence
 # A description names the schema it produces, so a reader of duckdb_functions() knows what plots it.
 query I
 SELECT count(*) FROM duckdb_functions()
-WHERE tags['anofox.contract'] = '1' AND tags['anofox.output'] IN ('selection', 'sequence', 'weights')
+WHERE tags['anofox.contract'] = '2' AND tags['anofox.output'] IN ('selection', 'sequence', 'weights')
   AND NOT contains(description, 'contract''s `' || tags['anofox.output'] || '` schema');
 ----
 0
@@ -433,11 +490,6 @@ WHERE function_name IN ('opt_assortment_by', 'opt_assortment_recapture_by') ORDE
 ----
 opt_assortment_by	assortment_
 opt_assortment_recapture_by	assortment_recapture_
-
-query I
-SELECT count(*) FROM duckdb_functions() WHERE tags['anofox.contract'] = '1';
-----
-32
 
 query I
 WITH t AS (FROM opt_sequence_by('many', 'item', '(SELECT from_id, to_id, value FROM many_pairs)', group_col := 'my group',
