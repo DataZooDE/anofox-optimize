@@ -119,12 +119,16 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/datazoo-banner/include)
 build_static_extension(anofox_optimize ${EXTENSION_SOURCES})
 build_loadable_extension(anofox_optimize " " ${EXTENSION_SOURCES})
 
-# DuckDB defines LogicalType's constexpr members out of line. GCC 16
-# otherwise emits GNU-unique copies from C++17 extension objects at -O0,
-# which collide with the core definitions when linking a debug build.
+# DuckDB defines LogicalType's constexpr members out of line (v1.5.6 builds its
+# core as C++11). GCC emits GNU-unique copies of them from the C++17 extension
+# objects, which collide with the core's definitions in libduckdb_static when
+# the loadable extension pulls ub_duckdb_common.cpp.o: GCC 16 at -O0, and GCC
+# 13 at -O3 against DuckDB v1.5.6 ("multiple definition of
+# duckdb::LogicalType::VARCHAR"). Without GNU-unique they are plain weak
+# symbols, and the core's definition wins.
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     foreach(TGT anofox_optimize_extension anofox_optimize_loadable_extension)
-        target_compile_options(${TGT} PRIVATE $<$<CONFIG:Debug>:-fno-gnu-unique>)
+        target_compile_options(${TGT} PRIVATE -fno-gnu-unique)
     endforeach()
 endif()
 

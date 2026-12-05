@@ -60,6 +60,12 @@ economic assumptions, and five new families (#37–#43). Producers implement con
 
 - `scripts/visualization_pickup.py` expects contract 2 and the new producers; the `choice`, `flow` and `plan`
   schemas are checked for discovery only until anofox-visualization plots them.
+- GCC builds compile the extension with `-fno-gnu-unique` in every configuration, not only Debug: against
+  DuckDB v1.5.6, GCC 13 otherwise failed to link the loadable extension ("multiple definition of
+  `duckdb::LogicalType::VARCHAR`").
+- `make test_siblings` (`scripts/sibling_integration.py`, `test/sql_integration/`): an online, manual check that
+  feeds anofox_similarity's BOM explosion, anofox_forecast's forecasts and anofox_inventory's Wagner-Whitin into
+  `lotsize_*`. Not part of CI.
 - The skills, the guides (new `docs/guides/families/`) and the README cover the new families, the certificate
   and the guards.
 
