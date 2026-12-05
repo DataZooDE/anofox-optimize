@@ -51,14 +51,17 @@ theatre slots and a factory sequencing a press line are the same problem.
    at any size) and can lose to it: on a 5-job instance `best_of` pays 55
    where the optimum is 47. With ≤ 14 jobs, run `schedule_exact` as well.
    Reach for another named member only for a reason from "Choosing the member".
-6. **Only two answers are proven optima, and only within limits.**
+6. **Every result says what it proves: read `guarantee`, `bound`, `gap`.**
+   They end every result STRUCT and sit before `row_order` in every long
+   form. Only two members are built to prove optimality, within limits:
    `schedule_exact` (≤ 14 jobs, refuses beyond) and `knapsack_best_of` /
    `knapsack_exact` (an alias), the knapsack one only when its dynamic
-   program ran: weights in multiples of 0.0001, at most 50 million cells and
-   within `anofox_optimize_knapsack_max_memory`. Past those limits it
-   **silently** returns its best greedy answer. Everything else is a
-   heuristic with no guarantee. Say so when presenting a result; the limits
-   in full are in `anofox-optimize-evaluate`.
+   program ran on exact units (weights in multiples of 0.0001, at most 50
+   million cells, within `anofox_optimize_knapsack_max_memory`). Past those
+   limits it returns its best greedy answer labelled `'heuristic'`. A
+   heuristic answer is `'exact'` only when it meets its family's simple bound.
+   Say which when presenting a result; the limits in full are in
+   `anofox-optimize-evaluate`.
 
 ## Decision shape → family
 
@@ -80,7 +83,9 @@ say that a dedicated MIP solver is the right tool.
 ## Recipes
 
 Each recipe shows the scalar call on literal arrays so the shape is visible;
-`anofox-optimize-solve` runs the same decision over a table.
+`anofox-optimize-solve` runs the same decision over a table. Every result
+STRUCT below also ends with `guarantee VARCHAR, bound DOUBLE, gap DOUBLE`,
+left out of the shapes for brevity.
 
 ### Container / truck / bin loading — `pack_*`
 

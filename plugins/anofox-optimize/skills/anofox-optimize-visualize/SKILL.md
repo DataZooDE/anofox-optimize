@@ -37,7 +37,9 @@ algorithms and each becomes a `model_id` to compare.
    schedule draws each group as its own machine lane.
 4. **Keep `row_order`.** It is the last column of every producer and numbers
    the rows in the producer's own order; aggregate with
-   `list(t ORDER BY t.row_order)` when passing rows on.
+   `list(t ORDER BY t.row_order)` when passing rows on. Right before it, every
+   long form carries the certificate `guarantee, bound, gap`, one value per
+   algorithm: label a chart "proven optimal" only where `guarantee = 'exact'`.
 
 ## Schemas
 
@@ -107,9 +109,10 @@ ORDER BY row_order;
 ## Discovery
 
 Every function optimize registers is tagged `anofox.family = 'optimize'`; the
-producers also carry `anofox.contract` and `anofox.output = <schema>`.
-`anofox_contract_version()` returns the contract version ('1'), registered by
-whichever anofox extension loads first.
+producers also carry `anofox.contract` (the producer contract they implement,
+`'2'` since the certificate columns) and `anofox.output = <schema>`.
+`anofox_contract_version()` returns the shared contract version ('1'),
+registered by whichever anofox extension loads first.
 
 ```sql
 SELECT function_name, tags['anofox.output'] AS output_schema

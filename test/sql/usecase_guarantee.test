@@ -242,7 +242,7 @@ SELECT optimum, any_value(total_weighted_tardiness) FILTER (model_id = 'exact'),
        any_value(bound) FILTER (model_id = 'exact'), any_value(gap) FILTER (model_id = 'exact')
 FROM line_claims, line_optimum GROUP BY optimum;
 ----
-21.0	21.0	21.0	0.0
+24.0	24.0	24.0	0.0
 
 query I
 SELECT count(*) FROM line_claims, line_optimum

@@ -5,6 +5,7 @@
 #include "duckdb/function/scalar_function.hpp"
 #include "duckdb/parser/parsed_data/create_scalar_function_info.hpp"
 
+#include "certificate_row.hpp"
 #include "item_order_fit.hpp"
 #include "register_alias.hpp"
 #include "duckdb_compat/list_vector.hpp"
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <vector>
 
@@ -396,6 +398,25 @@ Packing BestOf(const vector<double> &sizes, double capacity) {
 	return best;
 }
 
+//! The L1 lower bound on the number of bins: ceil(sum of sizes / capacity), at
+//! least 1 for a non-empty list. The sizes are summed in item order in doubles;
+//! the ratio is lowered by a tolerance that covers that sum's rounding before
+//! the ceiling, so noise in the last bits can never lift the bound above an
+//! achievable count (a bound that did would mislabel the optimum as a gap).
+double PackingLowerBound(const vector<double> &sizes, double capacity) {
+	if (sizes.empty()) {
+		return 0;
+	}
+	double total = 0;
+	for (auto s : sizes) {
+		total += s;
+	}
+	const double ratio = total / capacity;
+	const double slack = std::max(1e-9, ratio * static_cast<double>(sizes.size()) * 4 *
+	                                        std::numeric_limits<double>::epsilon());
+	return std::max(1.0, std::ceil(ratio - slack));
+}
+
 } // namespace
 
 //! Register one packing function. `fn` is the algorithm; everything else
@@ -403,9 +424,8 @@ Packing BestOf(const vector<double> &sizes, double capacity) {
 static void AddPackingFunction(ExtensionLoader &loader, const string &name,
                                Packing (*fn)(const vector<double> &, double),
                                const string &description, const string &example, const string &alias_of) {
-	auto return_type =
-	    LogicalType::STRUCT({{"bins_used", LogicalType::BIGINT},
-	                         {"assignment", LogicalType::LIST(LogicalType::BIGINT)}});
+	auto return_type = StructWithCertificate(
+	    {{"bins_used", LogicalType::BIGINT}, {"assignment", LogicalType::LIST(LogicalType::BIGINT)}});
 
 	ScalarFunction function(
 	    duckdb_compat::FunctionName(name), {LogicalType::LIST(LogicalType::DOUBLE), LogicalType::DOUBLE}, return_type,
@@ -506,6 +526,11 @@ static void AddPackingFunction(ExtensionLoader &loader, const string &name,
 				    assign_child[assign_offset + i] = static_cast<int64_t>(packing.assignment[i] + 1);
 			    }
 			    assign_offset += packing.assignment.size();
+			    // The objective is bins_used; the bound is the L1 bound, so a
+			    // member that reaches it is proven optimal ('exact').
+			    PutCertificate(struct_entries, row,
+			                   CertifyMinimum(static_cast<double>(packing.bins_used),
+			                                          PackingLowerBound(sizes, capacity)));
 		    }
 		    // The child values were all written explicitly, but a REUSED
 		    // child vector can carry stale null validity from a previous
@@ -535,7 +560,12 @@ static void AddPackingFamily(ExtensionLoader &loader, const string &short_name,
 }
 
 void RegisterPackingFunctions(ExtensionLoader &loader) {
-	const string fits = " A bin fits when its sizes, summed in input order in doubles, are at most the capacity.";
+	const string fits =
+	    " A bin fits when its sizes, summed in input order in doubles, are at most the capacity. The result "
+	    "ends with guarantee, bound and gap: bound is the L1 lower bound on bins_used, ceil(sum of sizes / "
+	    "capacity); guarantee is 'exact' (gap 0) when bins_used meets it and 'heuristic' otherwise, where gap = "
+	    "(bins_used - bound) / bins_used overstates the true distance whenever the L1 bound is weak (many items "
+	    "over half a bin).";
 	AddPackingFamily(
 	    loader, "pack_first_fit_decreasing", FirstFitDecreasing,
 	    "Packs items into bins by first-fit-decreasing: sorts items largest first and "

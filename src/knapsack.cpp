@@ -8,6 +8,7 @@
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "duckdb/parser/parsed_data/create_scalar_function_info.hpp"
 
+#include "certificate_row.hpp"
 #include "register_alias.hpp"
 #include "duckdb_compat/list_vector.hpp"
 #include "duckdb_compat/struct_vector.hpp"
@@ -31,6 +32,9 @@ struct Selection {
 	vector<bool> taken;
 	double total_value = 0;
 	double total_weight = 0;
+	//! Proven optimal (see BestOfKnapsack); otherwise the result is labelled
+	//! 'heuristic' with the Dantzig bound.
+	bool proven = false;
 };
 
 //! Totals of `taken`, each summed in ITEM order: total_weight is then exactly
@@ -232,6 +236,10 @@ constexpr idx_t MAX_DP_CELLS = 50u * 1000u * 1000u;
 //! table is within both limits; knapsack_best_of skips the DP when it is not.
 struct ExactPlan {
 	double scale = 1.0;
+	//! Every kept weight and the capacity are whole numbers of 1/scale units, so
+	//! the DP's integer instance IS the caller's instance. False when weights are
+	//! finer than 0.0001 and were rounded: the DP then proves nothing.
+	bool exact_units = true;
 	double cells = 0;
 	double bytes = 0;
 	bool within_cells = true;
@@ -285,15 +293,22 @@ ExactPlan PlanExact(const vector<double> &weights, double capacity, idx_t max_me
 	// weights stay at 10^4 and are rounded up, so the DP optimizes the
 	// rounded-up weights, not the true ones.
 	double whole;
-	for (int p = 0; p < 4; p++) {
-		bool integral = NearWhole(capacity * plan.scale, whole);
+	auto integral_at = [&](double scale) {
+		bool integral = NearWhole(capacity * scale, whole);
 		for (idx_t i = 0; integral && i < plan.kept.size(); i++) {
-			integral = NearWhole(weights[plan.kept[i]] * plan.scale, whole);
+			integral = NearWhole(weights[plan.kept[i]] * scale, whole);
 		}
-		if (integral) {
+		return integral;
+	};
+	plan.exact_units = false;
+	for (int p = 0; p <= 4; p++) {
+		if (integral_at(plan.scale)) {
+			plan.exact_units = true;
 			break;
 		}
-		plan.scale *= 10.0;
+		if (p < 4) {
+			plan.scale *= 10.0;
+		}
 	}
 	// Both limits count every item, kept or not, so they match the documented
 	// items * (capacity + 1). The bytes bound the real allocation: (cap + 1)
@@ -356,8 +371,13 @@ Selection ExactDP(const vector<double> &values, const vector<double> &weights, d
 	};
 	auto taken = trace(plan.cap);
 	// cap == 0 has no lighter column: trace(cap - 1) would underflow.
-	if (Evaluate(values, weights, taken).total_weight <= capacity || plan.cap == 0) {
-		return Fit(values, weights, capacity, std::move(taken));
+	const bool fits_unrepaired = Evaluate(values, weights, taken).total_weight <= capacity;
+	if (fits_unrepaired || plan.cap == 0) {
+		auto s = Fit(values, weights, capacity, std::move(taken));
+		// The optimum in exact units, and it fits in doubles as it is: no
+		// selection that fits in doubles is over in units, so none beats it.
+		s.proven = fits_unrepaired && plan.exact_units;
+		return s;
 	}
 	// Over in doubles, so it fills the capacity exactly in units. A selection
 	// at least one unit lighter is within capacity before rounding, so it
@@ -414,17 +434,63 @@ bool IsLpOptimal(const vector<double> &values, const ExactPlan &plan, const vect
 //! The best greedy answer, and the DP's when its table fits and greedy is
 //! not already the LP optimum. Every answer has been through Fit, so each
 //! is within capacity in doubles.
+//!
+//! It is PROVEN optimal ('exact') only when the DP's units are exact and either
+//! greedy is the LP optimum of that instance or the DP's answer fit in doubles
+//! without repair. Everything else (rounded units, a repaired DP answer, a
+//! table past either limit, where the DP does not run at all) is 'heuristic',
+//! and the caller sees it in the result rather than having to know the limits.
 Selection BestOfKnapsack(const vector<double> &values, const vector<double> &weights, double capacity,
                          MemoryBudget &budget) {
 	auto best = BestGreedy(values, weights, capacity, budget);
 	const auto plan = PlanExact(weights, capacity, budget.Bytes());
-	if (plan.fits() && !IsLpOptimal(values, plan, best.taken)) {
-		auto exact = ExactDP(values, weights, capacity, plan);
-		if (exact.total_value > best.total_value) {
-			best = std::move(exact);
+	if (!plan.fits()) {
+		return best;
+	}
+	if (IsLpOptimal(values, plan, best.taken)) {
+		best.proven = plan.exact_units;
+		return best;
+	}
+	auto exact = ExactDP(values, weights, capacity, plan);
+	if (exact.total_value > best.total_value) {
+		return exact;
+	}
+	// Greedy matches a proven optimum: then it is optimal too.
+	best.proven = exact.proven;
+	return best;
+}
+
+//! The Dantzig bound: the optimum of the LP relaxation, an upper bound on the
+//! total_value of any selection that fits. Items heavier than the capacity and
+//! items of value <= 0 are never in it; positive value at zero weight always
+//! is; the rest fill by descending value per weight, the critical item taken
+//! fractionally. Computed on the caller's own doubles, not the DP's units.
+double DantzigBound(const vector<double> &values, const vector<double> &weights, double capacity) {
+	double bound = 0;
+	vector<idx_t> order;
+	for (idx_t i = 0; i < values.size(); i++) {
+		if (values[i] <= 0 || weights[i] > capacity) {
+			continue;
+		}
+		if (weights[i] == 0) {
+			bound += values[i];
+		} else {
+			order.push_back(i);
 		}
 	}
-	return best;
+	std::stable_sort(order.begin(), order.end(),
+	                 [&](idx_t a, idx_t b) { return values[a] / weights[a] > values[b] / weights[b]; });
+	double room = capacity;
+	for (auto i : order) {
+		if (weights[i] <= room) {
+			bound += values[i];
+			room -= weights[i];
+		} else {
+			bound += values[i] * (room / weights[i]);
+			break;
+		}
+	}
+	return bound;
 }
 
 using KnapsackMember = Selection (*)(const vector<double> &, const vector<double> &, double, MemoryBudget &);
@@ -433,9 +499,9 @@ using KnapsackMember = Selection (*)(const vector<double> &, const vector<double
 
 static void AddKnapsackFunction(ExtensionLoader &loader, const string &name, KnapsackMember fn,
                                 const string &description, const string &example, const string &alias_of) {
-	auto return_type = LogicalType::STRUCT({{"selected", LogicalType::LIST(LogicalType::BOOLEAN)},
-	                                        {"total_value", LogicalType::DOUBLE},
-	                                        {"total_weight", LogicalType::DOUBLE}});
+	auto return_type = StructWithCertificate({{"selected", LogicalType::LIST(LogicalType::BOOLEAN)},
+	                                          {"total_value", LogicalType::DOUBLE},
+	                                          {"total_weight", LogicalType::DOUBLE}});
 
 	ScalarFunction function(
 	    duckdb_compat::FunctionName(name),
@@ -542,6 +608,12 @@ static void AddKnapsackFunction(ExtensionLoader &loader, const string &name, Kna
 				    sel_child[sel_offset + i] = sel.taken[i];
 			    }
 			    sel_offset += sel.taken.size();
+			    if (sel.proven) {
+				    PutCertificate(entries, row, Certificate::Exact(sel.total_value));
+			    } else {
+				    PutCertificate(entries, row,
+				                   CertifyMaximum(sel.total_value, DantzigBound(values, weights, capacity)));
+			    }
 		    }
 		    duckdb_compat::MutableValidity(ListVector::GetEntry(sel_vec)).SetAllValid(sel_offset);
 		    ListVector::SetListSize(sel_vec, sel_offset);
@@ -565,22 +637,28 @@ void RegisterKnapsackFunctions(ExtensionLoader &loader) {
 	                        "Largest table, in bytes, that knapsack_best_of (and knapsack_exact, its alias) "
 	                        "builds for its dynamic program, per call (e.g. '2GB'). Default '512MB', or '64MB' "
 	                        "in DuckDB-Wasm, where every thread's table comes out of one shared heap. Over it, "
-	                        "knapsack_best_of returns its best greedy answer without raising.",
+	                        "knapsack_best_of returns its best greedy answer without raising, labelled guarantee "
+	                        "'heuristic' with the Dantzig bound.",
 	                        LogicalType::VARCHAR, Value(MAX_MEMORY_DEFAULT), OnMaxMemory);
+	const string certificate =
+	    " The result ends with guarantee, bound and gap: bound is the Dantzig bound on total_value (the LP "
+	    "relaxation: items by value per weight, the critical item taken fractionally), gap = (bound - "
+	    "total_value) / max(|total_value|, 1); guarantee is 'heuristic', or 'exact' when the selection meets "
+	    "that bound.";
 	AddKnapsackFamily(
 	    loader, "knapsack_greedy_ratio", GreedyRatio,
 	    "0/1 knapsack by descending value-per-weight: takes each item that still fits. "
 	    "Optimal for the FRACTIONAL problem and usually good for 0/1, but can be "
 	    "arbitrarily bad — one heavy high-ratio item can crowd out a better "
 	    "combination. Returns a boolean per input item plus the selected total value "
-	    "and weight.",
+	    "and weight." + certificate,
 	    "knapsack_greedy_ratio([10.0, 6.0], [5.0, 4.0], 6.0)");
 	AddKnapsackFamily(
 	    loader, "knapsack_greedy_value", GreedyValue,
 	    "0/1 knapsack by descending VALUE, ignoring weight: takes each item that still "
 	    "fits. The weakest member of the family — it loses to by-ratio whenever value "
 	    "and weight are correlated — and included so a search has a poor-but-valid "
-	    "option to move away from. Same signature as the other knapsack functions.",
+	    "option to move away from. Same signature as the other knapsack functions." + certificate,
 	    "knapsack_greedy_value([10.0, 6.0], [5.0, 4.0], 6.0)");
 	// knapsack_exact is registered as a TRUE alias of best_of (knapsack_exact
 	// and opt_knapsack_exact both point at the canonical best_of), not as a
@@ -593,30 +671,30 @@ void RegisterKnapsackFunctions(ExtensionLoader &loader) {
 	    "most value; never loses to a greedy member. knapsack_exact is an alias of this "
 	    "function. A selection fits when its weights, summed in item order in doubles, "
 	    "are at most the capacity, with no tolerance; total_weight is that sum (0 for an "
-	    "empty selection). Where the DP runs, the result is the proven optimum when every "
-	    "weight and the capacity are whole multiples of 0.0001 and their sums are exact "
-	    "in doubles (integers, halves, quarters). Decimal weights such as 0.1 can fill the "
-	    "capacity in 0.0001 units yet sum over it in doubles (0.1 + 0.2 > 0.3); such a DP "
-	    "answer is repaired, by dropping the item that costs least or by the best "
-	    "selection one unit lighter, and may then fall short of the optimum. Weights "
-	    "finer than 0.0001 are rounded UP to the next 0.0001 (and the capacity down) for "
-	    "the DP, which optimizes those rounded weights; there the result carries NO "
-	    "optimality guarantee and can miss a better selection that fits. The DP is "
-	    "skipped when greedy is provably optimal for the DP's rounded instance (every "
-	    "positive-value item fits, nothing fits, or the best-ratio prefix fills the "
-	    "capacity exactly). LIMITS: the DP runs only when its table, items * (capacity + "
-	    "1) cells counting weights in the smallest unit (1, 0.1, ... 0.0001) that makes "
-	    "every item that can fit and the capacity whole, is at most 50 million cells and "
-	    "its memory, 8 bytes per capacity unit plus one bit per cell, is within "
-	    "anofox_optimize_knapsack_max_memory (default '512MB', '64MB' in DuckDB-Wasm). "
-	    "Past either limit it does NOT raise but silently returns the best greedy answer, "
-	    "which carries no guarantee, and nothing in the result says which case occurred: "
-	    "to rely on the guarantee, keep the instance within those limits (raise the "
-	    "setting or round weights to coarser units). Items heavier than the capacity are "
-	    "never taken and do not affect the scaling. Time and memory grow with items * "
-	    "capacity, so near the limits it is far slower than the greedy members, and "
-	    "knapsack_by, whose default algorithm is best_of, pays that per group. Same "
-	    "signature as the other knapsack functions.";
+	    "empty selection). The result says whether the answer is proven: it ends with "
+	    "guarantee, bound and gap. guarantee is 'exact' (bound = total_value, gap 0) only when "
+	    "the DP ran on EXACT units, i.e. every weight that can fit and the capacity are whole "
+	    "multiples of 1, 0.1, 0.01, 0.001 or 0.0001, and its answer fit in doubles as it "
+	    "was (or greedy is provably the LP optimum of those units, so the DP was skipped). "
+	    "Every other answer is 'heuristic', with bound = the Dantzig bound on total_value "
+	    "(the LP relaxation: items by value per weight, the critical item taken "
+	    "fractionally) and gap = (bound - total_value) / max(|total_value|, 1); that gap "
+	    "is an upper estimate, the true optimum may be closer. The heuristic cases: "
+	    "weights finer than 0.0001 (rounded UP to the next 0.0001, and the capacity down, "
+	    "for the DP, which then optimizes those rounded weights and can miss a better "
+	    "selection that fits); a DP answer that filled the capacity in units but summed "
+	    "over it in doubles (0.1 + 0.2 > 0.3) and was repaired, by dropping the item that "
+	    "costs least or by the best selection one unit lighter; and the LIMITS: the DP runs "
+	    "only when its table, items * (capacity + 1) cells counting weights in the "
+	    "smallest unit that makes every item that can fit and the capacity whole, is at "
+	    "most 50 million cells and its memory, 8 bytes per capacity unit plus one bit per "
+	    "cell, is within anofox_optimize_knapsack_max_memory (default '512MB', '64MB' in "
+	    "DuckDB-Wasm). Past either limit it does not raise: it returns the best greedy "
+	    "answer, labelled 'heuristic'. Items heavier than the capacity are never taken and "
+	    "do not affect the scaling. Time and memory grow with items * capacity, so near "
+	    "the limits it is far slower than the greedy members, and knapsack_by, whose "
+	    "default algorithm is best_of, pays that per group. Same signature as the other "
+	    "knapsack functions.";
 	AddKnapsackFamily(loader, "knapsack_best_of", BestOfKnapsack, best_of_description,
 	                  "knapsack_best_of([10.0, 6.0], [5.0, 4.0], 6.0)");
 	AddKnapsackFunction(loader, "anofox_optimize_knapsack_exact", BestOfKnapsack, best_of_description,

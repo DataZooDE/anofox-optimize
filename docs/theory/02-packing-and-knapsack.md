@@ -123,6 +123,14 @@ instances with weights in steps of 0.1 it fell short of the strict optimum
 on 10. Items heavier than the capacity are never taken and play no part in
 the scaling.
 
+The result says which case occurred. `guarantee` is `'exact'` (bound = total
+value, gap 0) only when the DP ran on exact units and its answer fit in doubles
+as it was, or greedy was provably the LP optimum of those units. Every other
+answer, rounded weights, a repaired DP answer, or a table past the limits, is
+`'heuristic'`, with `bound` the Dantzig bound: the LP relaxation, items by value
+per weight with the critical item taken fractionally. The 10 instances above
+that fall short are all labelled `'heuristic'`.
+
 Cost is O(n · capacity) time and memory, so it scales with the *numeric*
 capacity, not just the item count. A capacity of 1,000 with 60 items is
 trivial; a capacity of 10^9 is not. The table has items × (capacity + 1)

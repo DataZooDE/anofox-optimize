@@ -5,6 +5,7 @@
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "duckdb/parser/parsed_data/create_scalar_function_info.hpp"
 
+#include "certificate_row.hpp"
 #include "register_alias.hpp"
 #include "duckdb_compat/list_vector.hpp"
 #include "duckdb_compat/struct_vector.hpp"
@@ -28,6 +29,7 @@ struct Schedule {
 	vector<idx_t> order;
 	double total_weighted_tardiness = 0;
 	double makespan = 0;
+	bool proven = false; // schedule_exact's answer: the proven optimum
 };
 
 struct Instance {
@@ -282,7 +284,9 @@ Schedule ExactSchedule(const Instance &inst) {
 		idx = pi;
 	}
 	std::reverse(order.begin(), order.end());
-	return Evaluate(inst, std::move(order));
+	auto s = Evaluate(inst, std::move(order));
+	s.proven = true;
+	return s;
 }
 
 Schedule BestOfSchedule(const Instance &inst) {
@@ -298,6 +302,47 @@ Schedule BestOfSchedule(const Instance &inst) {
 		}
 	}
 	return best;
+}
+
+//! A lower bound on total weighted tardiness, NAN when a priority or a setup is
+//! negative (the argument below needs both >= 0). Every job j has one
+//! predecessor (another job or the start), so it finishes no earlier than
+//! r_j = its cheapest incoming setup + its processing time, and the whole order
+//! no earlier than the makespan bound C = the sum of every r_j. Every job is at
+//! least w_j * max(0, r_j - d_j) late-weighted, and the LAST job, whichever it
+//! is, finishes at C or later: so the bound is the sum of the per-job terms plus
+//! the smallest extra the last job can add.
+double TardinessLowerBound(const Instance &inst) {
+	const idx_t n = inst.n;
+	for (auto w : inst.priority) {
+		if (w < 0) {
+			return NAN;
+		}
+	}
+	for (auto x : inst.setup) {
+		if (x < 0) {
+			return NAN;
+		}
+	}
+	vector<double> release(n), single(n);
+	double makespan = 0, total = 0;
+	for (idx_t j = 0; j < n; j++) {
+		double cheapest = std::numeric_limits<double>::infinity();
+		for (idx_t i = 0; i <= n; i++) {
+			if (i != j + 1) {
+				cheapest = std::min(cheapest, inst.SetupCost(i, j + 1));
+			}
+		}
+		release[j] = cheapest + inst.processing[j];
+		makespan += release[j];
+		single[j] = inst.priority[j] * std::max(0.0, release[j] - inst.due[j]);
+		total += single[j];
+	}
+	double last = std::numeric_limits<double>::infinity();
+	for (idx_t j = 0; j < n; j++) {
+		last = std::min(last, inst.priority[j] * std::max(0.0, makespan - inst.due[j]) - single[j]);
+	}
+	return total + (n ? std::max(0.0, last) : 0.0);
 }
 
 vector<double> ReadList(Vector &v, idx_t count, idx_t row, const char *what, idx_t expect) {
@@ -343,10 +388,9 @@ vector<double> ReadList(Vector &v, idx_t count, idx_t row, const char *what, idx
 static void AddSchedulingFunction(ExtensionLoader &loader, const string &name,
                                   Schedule (*fn)(const Instance &), const string &description,
                                   const string &example, const string &alias_of) {
-	auto return_type =
-	    LogicalType::STRUCT({{"order", LogicalType::LIST(LogicalType::BIGINT)},
-	                         {"total_weighted_tardiness", LogicalType::DOUBLE},
-	                         {"makespan", LogicalType::DOUBLE}});
+	auto return_type = StructWithCertificate({{"order", LogicalType::LIST(LogicalType::BIGINT)},
+	                                          {"total_weighted_tardiness", LogicalType::DOUBLE},
+	                                          {"makespan", LogicalType::DOUBLE}});
 	ScalarFunction function(
 	    duckdb_compat::FunctionName(name),
 	    {LogicalType::LIST(LogicalType::DOUBLE), LogicalType::LIST(LogicalType::DOUBLE),
@@ -412,6 +456,12 @@ static void AddSchedulingFunction(ExtensionLoader &loader, const string &name,
 				    child[offset + i] = static_cast<int64_t>(s.order[i] + 1);
 			    }
 			    offset += s.order.size();
+			    if (s.proven || inst.n == 0) {
+				    PutCertificate(entries, row, Certificate::Exact(s.total_weighted_tardiness));
+			    } else {
+				    PutCertificate(entries, row,
+				                   CertifyMinimum(s.total_weighted_tardiness, TardinessLowerBound(inst)));
+			    }
 		    }
 		    duckdb_compat::MutableValidity(ListVector::GetEntry(order_vec)).SetAllValid(offset);
 		    ListVector::SetListSize(order_vec, offset);
@@ -436,7 +486,14 @@ void RegisterSchedulingFunctions(ExtensionLoader &loader) {
 	    "setup matrix flattened ROW-MAJOR over n+1 rows, where index 0 is the VIRTUAL "
 	    "START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row "
 	    "0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total "
-	    "priority-weighted tardiness of that order, and its makespan.";
+	    "priority-weighted tardiness of that order, and its makespan. The result ends with guarantee, "
+	    "bound and gap on total_weighted_tardiness: bound is a LOWER bound (each job finishes no earlier "
+	    "than its cheapest incoming setup plus its processing time, and the last job no earlier than the "
+	    "sum of those over all jobs, a makespan lower bound), NULL when a priority or a setup is negative; "
+	    "gap = (total_weighted_tardiness - bound) / max(total_weighted_tardiness, 1). guarantee is "
+	    "'heuristic', or 'exact' when the order meets the bound (e.g. nothing is late) and always for "
+	    "schedule_exact. The bound ignores how jobs delay each other, so it is weak when several due dates "
+	    "are tight together: a large gap need not mean a poor order.";
 	const string ex = "([10.0,10.0],[20.0,5.0],[1.0,3.0],[5.0,5.0,5.0,0.0,2.0,2.0,0.0,2.0,2.0], 2)";
 
 	AddSchedulingFamily(loader, "schedule_edd", EarliestDueDate,

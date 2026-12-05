@@ -239,7 +239,8 @@ query I
 WITH l AS (FROM opt_sequence_by('many', 'item', '(SELECT from_id, to_id, value FROM many_pairs)', group_col := 'my group',
                                 algorithms := ['as_given', 'nearest_neighbour', 'two_opt'])),
      o AS (FROM opt_sequence_objectives_by('many', 'item', '(SELECT from_id, to_id, value FROM many_pairs)',
-                                           group_col := 'my group', algorithms := ['as_given', 'nearest_neighbour', 'two_opt'])),
+                                           group_col := 'my group', algorithms := ['as_given', 'nearest_neighbour', 'two_opt'])
+           WHERE metric = 'total_setup'),
      run AS (SELECT *, sum(setup) OVER (PARTITION BY "my group", model_id ORDER BY position) AS running FROM l),
      per AS (SELECT "my group", model_id, list(position ORDER BY position) AS ps, bool_and(abs(cumulative_setup - running) < 1e-9) AS sums,
                     arg_max(cumulative_setup, position) AS last FROM run GROUP BY ALL)
@@ -259,7 +260,8 @@ WITH RECURSIVE p(g, last, seen, cost) AS (
     LEFT JOIN many_pairs d ON d.from_id = p.last AND d.to_id = m.item),
      brute AS (SELECT g AS "my group", min(cost) AS optimum FROM p WHERE len(seen) = 8 GROUP BY g),
      o AS (FROM opt_sequence_objectives_by('many', 'item', '(SELECT from_id, to_id, value FROM many_pairs)',
-                                           group_col := 'my group', algorithms := ['as_given', 'two_opt']))
+                                           group_col := 'my group', algorithms := ['as_given', 'two_opt'])
+           WHERE metric = 'total_setup')
 SELECT "my group", round(optimum, 3), round(any_value(value) FILTER (model_id = 'two_opt'), 3),
        round(any_value(value) FILTER (model_id = 'as_given'), 3)
 FROM o JOIN brute USING ("my group") GROUP BY ALL HAVING min(value) >= optimum - 1e-9 ORDER BY 1;
@@ -333,8 +335,11 @@ true
 query TR
 SELECT metric, round(value, 6) FROM opt_portfolio_objectives_by('assets', 'ticker', 'ret', 'cov', 2, 0.6) ORDER BY metric;
 ----
+bound	NULL
 expected_return	0.110545
+gap	NULL
 holdings	2.0
+proven_optimal	0.0
 sharpe	0.90037
 volatility	0.122778
 

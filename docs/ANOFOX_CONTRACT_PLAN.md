@@ -22,6 +22,14 @@ anofox-decide and anofox-tabfm joined the contract the same way
 - `anofox_contract_version()` returning `'1'`. It is registered only if no
   other anofox extension has registered it yet, so load order does not matter.
 
+**Producer contract 2 (#38).** The producers are now tagged
+`anofox.contract = '2'`: every long form carries the solver's certificate,
+`guarantee, bound, gap`, as its last three columns before `row_order`, and
+every summary adds the metrics `bound`, `gap` (NULL value when unknown) and
+`proven_optimal` (1.0 / 0.0). The shared `anofox_contract_version()` stays
+`'1'` until the sibling contract document agrees. The tables below list the
+columns as they were at contract 1.
+
 ## Producers
 
 The solvers stay as they are: scalar functions over lists that return a

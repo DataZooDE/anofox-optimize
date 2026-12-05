@@ -10,9 +10,9 @@ are listed once here rather than twice.
 
 ## anofox_optimize_assortment_best_of
 
-`anofox_optimize_assortment_best_of(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE)`
+`anofox_optimize_assortment_best_of(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Runs every assortment algorithm in this family and returns whichever captured the most margin. MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it). Listing near-duplicates destroys value here. If instead you are DELISTING and want the demand of dropped products to flow to the survivors, use the anofox_optimize_assortment_recapture_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin.
+Runs every assortment algorithm in this family and returns whichever captured the most margin. MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it). Listing near-duplicates destroys value here. If instead you are DELISTING and want the demand of dropped products to flow to the survivors, use the anofox_optimize_assortment_recapture_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
 
 Example: `anofox_optimize_assortment_best_of([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
 
@@ -20,23 +20,23 @@ Example: `anofox_optimize_assortment_best_of([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6
 
 `anofox_optimize_assortment_by(data, item_col, margin_col, demand_col, substitution_data, shelf, group_col, algorithms)` -> table
 
-Table macro: the shelf as one row per product (the anofox integration contract's `selection` schema, for anofox_plot): the group column, model_id (the algorithm), item, margin, demand, listed. MODEL: CANNIBALISATION (as assortment_*): a listed product loses the demand that moves to the other listed products. substitution_data is a table or '(SELECT ...)' with columns from_id, to_id, value: the fraction of from_id's demand that moves to to_id. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names.
+Table macro: the shelf as one row per product (the anofox integration contract's `selection` schema, for anofox_plot): the group column, model_id (the algorithm), item, margin, demand, listed, guarantee, bound, gap. MODEL: CANNIBALISATION (as assortment_*): a listed product loses the demand that moves to the other listed products. substitution_data is a table or '(SELECT ...)' with columns from_id, to_id, value: the fraction of from_id's demand that moves to to_id. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names. The last columns before row_order, guarantee, bound and gap, are the solver's certificate for that algorithm (the same on each of its rows): see the scalar members.
 
 Example: `SELECT * FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 24, algorithms := ['top_margin', 'best_of']);`
 
 ## anofox_optimize_assortment_greedy_marginal
 
-`anofox_optimize_assortment_greedy_marginal(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE)`
+`anofox_optimize_assortment_greedy_marginal(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Lists products one at a time, each time adding whichever raises TOTAL captured margin most given what it takes from the products already listed. Stops early when no addition helps, even below the shelf limit: listing a pure cannibaliser loses money. MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it). Listing near-duplicates destroys value here. If instead you are DELISTING and want the demand of dropped products to flow to the survivors, use the anofox_optimize_assortment_recapture_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin.
+Lists products one at a time, each time adding whichever raises TOTAL captured margin most given what it takes from the products already listed. Stops early when no addition helps, even below the shelf limit: listing a pure cannibaliser loses money. MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it). Listing near-duplicates destroys value here. If instead you are DELISTING and want the demand of dropped products to flow to the survivors, use the anofox_optimize_assortment_recapture_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
 
 Example: `anofox_optimize_assortment_greedy_marginal([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
 
 ## anofox_optimize_assortment_local_search
 
-`anofox_optimize_assortment_local_search(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE)`
+`anofox_optimize_assortment_local_search(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Greedy marginal, then swaps a listed product for an unlisted one while that raises captured margin. Escapes the greedy ordering, at O(n^2) evaluations per improving pass. MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it). Listing near-duplicates destroys value here. If instead you are DELISTING and want the demand of dropped products to flow to the survivors, use the anofox_optimize_assortment_recapture_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin.
+Greedy marginal, then swaps a listed product for an unlisted one while that raises captured margin. Escapes the greedy ordering, at O(n^2) evaluations per improving pass. MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it). Listing near-duplicates destroys value here. If instead you are DELISTING and want the demand of dropped products to flow to the survivors, use the anofox_optimize_assortment_recapture_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
 
 Example: `anofox_optimize_assortment_local_search([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
 
@@ -44,15 +44,15 @@ Example: `anofox_optimize_assortment_local_search([5.0,4.0],[100.0,90.0],[0.0,0.
 
 `anofox_optimize_assortment_objectives_by(data, item_col, margin_col, demand_col, substitution_data, shelf, group_col, algorithms)` -> table
 
-Table macro: the objectives of assortment_* per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (captured_margin, items_listed), value, conf_low, conf_high. Same arguments as assortment_by.
+Table macro: the objectives of assortment_* per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (bound, captured_margin, gap, items_listed, proven_optimal), value, conf_low, conf_high. bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the guarantee is 'exact', else 0.0) are the solver's certificate. Same arguments as assortment_by.
 
 Example: `SELECT * FROM opt_assortment_objectives_by('products', 'sku', 'margin', 'demand', 'substitution', 24);`
 
 ## anofox_optimize_assortment_recapture_best_of
 
-`anofox_optimize_assortment_recapture_best_of(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE)`
+`anofox_optimize_assortment_recapture_best_of(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Runs every recapture algorithm in this family and returns whichever recaptured the most margin. MODEL: RECAPTURE — each listed product keeps margin * base_demand IN FULL, and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin. A high-margin, low-demand product can be worth listing purely as a recapture sink, which a margin*demand ranking never selects. If instead listed products erode each other, use the anofox_optimize_assortment_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin.
+Runs every recapture algorithm in this family and returns whichever recaptured the most margin. MODEL: RECAPTURE — each listed product keeps margin * base_demand IN FULL, and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin. A high-margin, low-demand product can be worth listing purely as a recapture sink, which a margin*demand ranking never selects. If instead listed products erode each other, use the anofox_optimize_assortment_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
 
 Example: `anofox_optimize_assortment_recapture_best_of([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
 
@@ -60,23 +60,23 @@ Example: `anofox_optimize_assortment_recapture_best_of([5.0,4.0],[100.0,90.0],[0
 
 `anofox_optimize_assortment_recapture_by(data, item_col, margin_col, demand_col, substitution_data, shelf, group_col, algorithms)` -> table
 
-Table macro: the shelf as one row per product (the anofox integration contract's `selection` schema, for anofox_plot): the group column, model_id (the algorithm), item, margin, demand, listed. MODEL: RECAPTURE (as assortment_recapture_*): a listed product keeps its demand and gains what moves to it from delisted products. substitution_data is a table or '(SELECT ...)' with columns from_id, to_id, value: the fraction of from_id's demand that moves to to_id. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names.
+Table macro: the shelf as one row per product (the anofox integration contract's `selection` schema, for anofox_plot): the group column, model_id (the algorithm), item, margin, demand, listed, guarantee, bound, gap. MODEL: RECAPTURE (as assortment_recapture_*): a listed product keeps its demand and gains what moves to it from delisted products. substitution_data is a table or '(SELECT ...)' with columns from_id, to_id, value: the fraction of from_id's demand that moves to to_id. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names. The last columns before row_order, guarantee, bound and gap, are the solver's certificate for that algorithm (the same on each of its rows): see the scalar members.
 
 Example: `SELECT * FROM opt_assortment_recapture_by('products', 'sku', 'margin', 'demand', 'substitution', 24, algorithms := ['top_margin', 'best_of']);`
 
 ## anofox_optimize_assortment_recapture_greedy_marginal
 
-`anofox_optimize_assortment_recapture_greedy_marginal(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE)`
+`anofox_optimize_assortment_recapture_greedy_marginal(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Lists products one at a time, each time adding whichever raises TOTAL recaptured margin most — which accounts for the demand that product stops donating to others once it is listed itself. Stops early when no addition helps, even below the shelf limit. MODEL: RECAPTURE — each listed product keeps margin * base_demand IN FULL, and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin. A high-margin, low-demand product can be worth listing purely as a recapture sink, which a margin*demand ranking never selects. If instead listed products erode each other, use the anofox_optimize_assortment_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin.
+Lists products one at a time, each time adding whichever raises TOTAL recaptured margin most — which accounts for the demand that product stops donating to others once it is listed itself. Stops early when no addition helps, even below the shelf limit. MODEL: RECAPTURE — each listed product keeps margin * base_demand IN FULL, and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin. A high-margin, low-demand product can be worth listing purely as a recapture sink, which a margin*demand ranking never selects. If instead listed products erode each other, use the anofox_optimize_assortment_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
 
 Example: `anofox_optimize_assortment_recapture_greedy_marginal([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
 
 ## anofox_optimize_assortment_recapture_local_search
 
-`anofox_optimize_assortment_recapture_local_search(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE)`
+`anofox_optimize_assortment_recapture_local_search(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Recapture greedy, then swaps a listed product for an unlisted one while that raises recaptured margin. Escapes the greedy ordering, at O(n^2) evaluations per improving pass. MODEL: RECAPTURE — each listed product keeps margin * base_demand IN FULL, and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin. A high-margin, low-demand product can be worth listing purely as a recapture sink, which a margin*demand ranking never selects. If instead listed products erode each other, use the anofox_optimize_assortment_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin.
+Recapture greedy, then swaps a listed product for an unlisted one while that raises recaptured margin. Escapes the greedy ordering, at O(n^2) evaluations per improving pass. MODEL: RECAPTURE — each listed product keeps margin * base_demand IN FULL, and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin. A high-margin, low-demand product can be worth listing purely as a recapture sink, which a margin*demand ranking never selects. If instead listed products erode each other, use the anofox_optimize_assortment_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
 
 Example: `anofox_optimize_assortment_recapture_local_search([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
 
@@ -84,31 +84,31 @@ Example: `anofox_optimize_assortment_recapture_local_search([5.0,4.0],[100.0,90.
 
 `anofox_optimize_assortment_recapture_objectives_by(data, item_col, margin_col, demand_col, substitution_data, shelf, group_col, algorithms)` -> table
 
-Table macro: the objectives of assortment_recapture_* per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (captured_margin, items_listed), value, conf_low, conf_high. Same arguments as assortment_recapture_by.
+Table macro: the objectives of assortment_recapture_* per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (bound, captured_margin, gap, items_listed, proven_optimal), value, conf_low, conf_high. bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the guarantee is 'exact', else 0.0) are the solver's certificate. Same arguments as assortment_recapture_by.
 
 Example: `SELECT * FROM opt_assortment_recapture_objectives_by('products', 'sku', 'margin', 'demand', 'substitution', 24);`
 
 ## anofox_optimize_assortment_recapture_top_margin
 
-`anofox_optimize_assortment_recapture_top_margin(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE)`
+`anofox_optimize_assortment_recapture_top_margin(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Lists the top products by standalone margin*base_demand, IGNORING where delisted demand would go. The obvious rule, and a poor one here: it never lists a small-demand product that would soak up a lot of orphaned demand at a high margin. Included so a search has something to beat. MODEL: RECAPTURE — each listed product keeps margin * base_demand IN FULL, and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin. A high-margin, low-demand product can be worth listing purely as a recapture sink, which a margin*demand ranking never selects. If instead listed products erode each other, use the anofox_optimize_assortment_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin.
+Lists the top products by standalone margin*base_demand, IGNORING where delisted demand would go. The obvious rule, and a poor one here: it never lists a small-demand product that would soak up a lot of orphaned demand at a high margin. Included so a search has something to beat. MODEL: RECAPTURE — each listed product keeps margin * base_demand IN FULL, and additionally earns the demand handed to it by DELISTED products, valued at the LISTED product's own margin. A high-margin, low-demand product can be worth listing purely as a recapture sink, which a margin*demand ranking never selects. If instead listed products erode each other, use the anofox_optimize_assortment_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
 
 Example: `anofox_optimize_assortment_recapture_top_margin([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
 
 ## anofox_optimize_assortment_top_margin
 
-`anofox_optimize_assortment_top_margin(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE)`
+`anofox_optimize_assortment_top_margin(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT(listed BOOLEAN[], captured_margin DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Lists the top products by standalone margin*demand, IGNORING cannibalisation. The obvious rule, and the one that overstates its own result whenever listed products substitute for each other — included so a search has something to beat. MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it). Listing near-duplicates destroys value here. If instead you are DELISTING and want the demand of dropped products to flow to the survivors, use the anofox_optimize_assortment_recapture_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin.
+Lists the top products by standalone margin*demand, IGNORING cannibalisation. The obvious rule, and the one that overstates its own result whenever listed products substitute for each other — included so a search has something to beat. MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus the demand the OTHER LISTED products take from it). Listing near-duplicates destroys value here. If instead you are DELISTING and want the demand of dropped products to flow to the survivors, use the anofox_optimize_assortment_recapture_* family: it answers a different question and the two disagree. Takes margins and base_demands (one per product) plus the substitution matrix flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand that moves to product i — and a shelf limit. Returns a boolean per product and the resulting captured margin. The result ends with guarantee, bound and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.
 
 Example: `anofox_optimize_assortment_top_margin([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)`
 
 ## anofox_optimize_knapsack_best_of
 
-`anofox_optimize_knapsack_best_of(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(selected BOOLEAN[], total_value DOUBLE, total_weight DOUBLE)`
+`anofox_optimize_knapsack_best_of(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(selected BOOLEAN[], total_value DOUBLE, total_weight DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-0/1 knapsack: runs both greedy knapsack members and, within the limits below, a dynamic program over integer-scaled weights, and returns whichever captured the most value; never loses to a greedy member. knapsack_exact is an alias of this function. A selection fits when its weights, summed in item order in doubles, are at most the capacity, with no tolerance; total_weight is that sum (0 for an empty selection). Where the DP runs, the result is the proven optimum when every weight and the capacity are whole multiples of 0.0001 and their sums are exact in doubles (integers, halves, quarters). Decimal weights such as 0.1 can fill the capacity in 0.0001 units yet sum over it in doubles (0.1 + 0.2 > 0.3); such a DP answer is repaired, by dropping the item that costs least or by the best selection one unit lighter, and may then fall short of the optimum. Weights finer than 0.0001 are rounded UP to the next 0.0001 (and the capacity down) for the DP, which optimizes those rounded weights; there the result carries NO optimality guarantee and can miss a better selection that fits. The DP is skipped when greedy is provably optimal for the DP's rounded instance (every positive-value item fits, nothing fits, or the best-ratio prefix fills the capacity exactly). LIMITS: the DP runs only when its table, items * (capacity + 1) cells counting weights in the smallest unit (1, 0.1, ... 0.0001) that makes every item that can fit and the capacity whole, is at most 50 million cells and its memory, 8 bytes per capacity unit plus one bit per cell, is within anofox_optimize_knapsack_max_memory (default '512MB', '64MB' in DuckDB-Wasm). Past either limit it does NOT raise but silently returns the best greedy answer, which carries no guarantee, and nothing in the result says which case occurred: to rely on the guarantee, keep the instance within those limits (raise the setting or round weights to coarser units). Items heavier than the capacity are never taken and do not affect the scaling. Time and memory grow with items * capacity, so near the limits it is far slower than the greedy members, and knapsack_by, whose default algorithm is best_of, pays that per group. Same signature as the other knapsack functions.
+0/1 knapsack: runs both greedy knapsack members and, within the limits below, a dynamic program over integer-scaled weights, and returns whichever captured the most value; never loses to a greedy member. knapsack_exact is an alias of this function. A selection fits when its weights, summed in item order in doubles, are at most the capacity, with no tolerance; total_weight is that sum (0 for an empty selection). The result says whether the answer is proven: it ends with guarantee, bound and gap. guarantee is 'exact' (bound = total_value, gap 0) only when the DP ran on EXACT units, i.e. every weight that can fit and the capacity are whole multiples of 1, 0.1, 0.01, 0.001 or 0.0001, and its answer fit in doubles as it was (or greedy is provably the LP optimum of those units, so the DP was skipped). Every other answer is 'heuristic', with bound = the Dantzig bound on total_value (the LP relaxation: items by value per weight, the critical item taken fractionally) and gap = (bound - total_value) / max(|total_value|, 1); that gap is an upper estimate, the true optimum may be closer. The heuristic cases: weights finer than 0.0001 (rounded UP to the next 0.0001, and the capacity down, for the DP, which then optimizes those rounded weights and can miss a better selection that fits); a DP answer that filled the capacity in units but summed over it in doubles (0.1 + 0.2 > 0.3) and was repaired, by dropping the item that costs least or by the best selection one unit lighter; and the LIMITS: the DP runs only when its table, items * (capacity + 1) cells counting weights in the smallest unit that makes every item that can fit and the capacity whole, is at most 50 million cells and its memory, 8 bytes per capacity unit plus one bit per cell, is within anofox_optimize_knapsack_max_memory (default '512MB', '64MB' in DuckDB-Wasm). Past either limit it does not raise: it returns the best greedy answer, labelled 'heuristic'. Items heavier than the capacity are never taken and do not affect the scaling. Time and memory grow with items * capacity, so near the limits it is far slower than the greedy members, and knapsack_by, whose default algorithm is best_of, pays that per group. Same signature as the other knapsack functions.
 
 Example: `anofox_optimize_knapsack_best_of([10.0, 6.0], [5.0, 4.0], 6.0)`
 
@@ -116,31 +116,31 @@ Example: `anofox_optimize_knapsack_best_of([10.0, 6.0], [5.0, 4.0], 6.0)`
 
 `anofox_optimize_knapsack_by(data, item_col, value_col, weight_col, capacity, group_col, algorithms)` -> table
 
-Table macro: the knapsack as one row per item (the anofox integration contract's `selection` schema, for anofox_plot): the group column, model_id (the algorithm), item, value, weight, selected, capacity. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names.
+Table macro: the knapsack as one row per item (the anofox integration contract's `selection` schema, for anofox_plot): the group column, model_id (the algorithm), item, value, weight, selected, capacity, guarantee, bound, gap. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names. The last columns before row_order, guarantee, bound and gap, are the solver's certificate for that algorithm (the same on each of its rows): see the scalar members.
 
 Example: `SELECT * FROM opt_knapsack_by('shipments', 'id', 'value', 'kg', 20.0, algorithms := ['greedy_value', 'exact']);`
 
 ## anofox_optimize_knapsack_exact
 
-`anofox_optimize_knapsack_exact(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(selected BOOLEAN[], total_value DOUBLE, total_weight DOUBLE)`
+`anofox_optimize_knapsack_exact(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(selected BOOLEAN[], total_value DOUBLE, total_weight DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-0/1 knapsack: runs both greedy knapsack members and, within the limits below, a dynamic program over integer-scaled weights, and returns whichever captured the most value; never loses to a greedy member. knapsack_exact is an alias of this function. A selection fits when its weights, summed in item order in doubles, are at most the capacity, with no tolerance; total_weight is that sum (0 for an empty selection). Where the DP runs, the result is the proven optimum when every weight and the capacity are whole multiples of 0.0001 and their sums are exact in doubles (integers, halves, quarters). Decimal weights such as 0.1 can fill the capacity in 0.0001 units yet sum over it in doubles (0.1 + 0.2 > 0.3); such a DP answer is repaired, by dropping the item that costs least or by the best selection one unit lighter, and may then fall short of the optimum. Weights finer than 0.0001 are rounded UP to the next 0.0001 (and the capacity down) for the DP, which optimizes those rounded weights; there the result carries NO optimality guarantee and can miss a better selection that fits. The DP is skipped when greedy is provably optimal for the DP's rounded instance (every positive-value item fits, nothing fits, or the best-ratio prefix fills the capacity exactly). LIMITS: the DP runs only when its table, items * (capacity + 1) cells counting weights in the smallest unit (1, 0.1, ... 0.0001) that makes every item that can fit and the capacity whole, is at most 50 million cells and its memory, 8 bytes per capacity unit plus one bit per cell, is within anofox_optimize_knapsack_max_memory (default '512MB', '64MB' in DuckDB-Wasm). Past either limit it does NOT raise but silently returns the best greedy answer, which carries no guarantee, and nothing in the result says which case occurred: to rely on the guarantee, keep the instance within those limits (raise the setting or round weights to coarser units). Items heavier than the capacity are never taken and do not affect the scaling. Time and memory grow with items * capacity, so near the limits it is far slower than the greedy members, and knapsack_by, whose default algorithm is best_of, pays that per group. Same signature as the other knapsack functions.
+0/1 knapsack: runs both greedy knapsack members and, within the limits below, a dynamic program over integer-scaled weights, and returns whichever captured the most value; never loses to a greedy member. knapsack_exact is an alias of this function. A selection fits when its weights, summed in item order in doubles, are at most the capacity, with no tolerance; total_weight is that sum (0 for an empty selection). The result says whether the answer is proven: it ends with guarantee, bound and gap. guarantee is 'exact' (bound = total_value, gap 0) only when the DP ran on EXACT units, i.e. every weight that can fit and the capacity are whole multiples of 1, 0.1, 0.01, 0.001 or 0.0001, and its answer fit in doubles as it was (or greedy is provably the LP optimum of those units, so the DP was skipped). Every other answer is 'heuristic', with bound = the Dantzig bound on total_value (the LP relaxation: items by value per weight, the critical item taken fractionally) and gap = (bound - total_value) / max(|total_value|, 1); that gap is an upper estimate, the true optimum may be closer. The heuristic cases: weights finer than 0.0001 (rounded UP to the next 0.0001, and the capacity down, for the DP, which then optimizes those rounded weights and can miss a better selection that fits); a DP answer that filled the capacity in units but summed over it in doubles (0.1 + 0.2 > 0.3) and was repaired, by dropping the item that costs least or by the best selection one unit lighter; and the LIMITS: the DP runs only when its table, items * (capacity + 1) cells counting weights in the smallest unit that makes every item that can fit and the capacity whole, is at most 50 million cells and its memory, 8 bytes per capacity unit plus one bit per cell, is within anofox_optimize_knapsack_max_memory (default '512MB', '64MB' in DuckDB-Wasm). Past either limit it does not raise: it returns the best greedy answer, labelled 'heuristic'. Items heavier than the capacity are never taken and do not affect the scaling. Time and memory grow with items * capacity, so near the limits it is far slower than the greedy members, and knapsack_by, whose default algorithm is best_of, pays that per group. Same signature as the other knapsack functions.
 
 Example: `anofox_optimize_knapsack_exact([10.0, 6.0], [5.0, 4.0], 6.0)`
 
 ## anofox_optimize_knapsack_greedy_ratio
 
-`anofox_optimize_knapsack_greedy_ratio(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(selected BOOLEAN[], total_value DOUBLE, total_weight DOUBLE)`
+`anofox_optimize_knapsack_greedy_ratio(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(selected BOOLEAN[], total_value DOUBLE, total_weight DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-0/1 knapsack by descending value-per-weight: takes each item that still fits. Optimal for the FRACTIONAL problem and usually good for 0/1, but can be arbitrarily bad — one heavy high-ratio item can crowd out a better combination. Returns a boolean per input item plus the selected total value and weight.
+0/1 knapsack by descending value-per-weight: takes each item that still fits. Optimal for the FRACTIONAL problem and usually good for 0/1, but can be arbitrarily bad — one heavy high-ratio item can crowd out a better combination. Returns a boolean per input item plus the selected total value and weight. The result ends with guarantee, bound and gap: bound is the Dantzig bound on total_value (the LP relaxation: items by value per weight, the critical item taken fractionally), gap = (bound - total_value) / max(|total_value|, 1); guarantee is 'heuristic', or 'exact' when the selection meets that bound.
 
 Example: `anofox_optimize_knapsack_greedy_ratio([10.0, 6.0], [5.0, 4.0], 6.0)`
 
 ## anofox_optimize_knapsack_greedy_value
 
-`anofox_optimize_knapsack_greedy_value(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(selected BOOLEAN[], total_value DOUBLE, total_weight DOUBLE)`
+`anofox_optimize_knapsack_greedy_value(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(selected BOOLEAN[], total_value DOUBLE, total_weight DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-0/1 knapsack by descending VALUE, ignoring weight: takes each item that still fits. The weakest member of the family — it loses to by-ratio whenever value and weight are correlated — and included so a search has a poor-but-valid option to move away from. Same signature as the other knapsack functions.
+0/1 knapsack by descending VALUE, ignoring weight: takes each item that still fits. The weakest member of the family — it loses to by-ratio whenever value and weight are correlated — and included so a search has a poor-but-valid option to move away from. Same signature as the other knapsack functions. The result ends with guarantee, bound and gap: bound is the Dantzig bound on total_value (the LP relaxation: items by value per weight, the critical item taken fractionally), gap = (bound - total_value) / max(|total_value|, 1); guarantee is 'heuristic', or 'exact' when the selection meets that bound.
 
 Example: `anofox_optimize_knapsack_greedy_value([10.0, 6.0], [5.0, 4.0], 6.0)`
 
@@ -148,7 +148,7 @@ Example: `anofox_optimize_knapsack_greedy_value([10.0, 6.0], [5.0, 4.0], 6.0)`
 
 `anofox_optimize_knapsack_objectives_by(data, item_col, value_col, weight_col, capacity, group_col, algorithms)` -> table
 
-Table macro: the objectives of the knapsack per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (items_selected, total_value, total_weight), value, conf_low, conf_high. Same arguments as knapsack_by.
+Table macro: the objectives of the knapsack per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (bound, gap, items_selected, proven_optimal, total_value, total_weight), value, conf_low, conf_high. bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the guarantee is 'exact', else 0.0) are the solver's certificate. bound is an upper bound on total_value. Same arguments as knapsack_by.
 
 Example: `SELECT * FROM opt_knapsack_objectives_by('shipments', 'id', 'value', 'kg', 20.0);`
 
@@ -162,25 +162,25 @@ Example: `anofox_optimize_matrix_from_triples([1,2], [2,1], [0.5, 0.5], 2, 1)`
 
 ## anofox_optimize_pack_best_fit_decreasing
 
-`anofox_optimize_pack_best_fit_decreasing(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[])`
+`anofox_optimize_pack_best_fit_decreasing(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[], guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Packs items into bins by best-fit-decreasing: sorts items largest first and puts each into the FULLEST bin it still fits, leaving emptier bins for larger items later. Same signature as the other packing functions. A bin fits when its sizes, summed in input order in doubles, are at most the capacity.
+Packs items into bins by best-fit-decreasing: sorts items largest first and puts each into the FULLEST bin it still fits, leaving emptier bins for larger items later. Same signature as the other packing functions. A bin fits when its sizes, summed in input order in doubles, are at most the capacity. The result ends with guarantee, bound and gap: bound is the L1 lower bound on bins_used, ceil(sum of sizes / capacity); guarantee is 'exact' (gap 0) when bins_used meets it and 'heuristic' otherwise, where gap = (bins_used - bound) / bins_used overstates the true distance whenever the L1 bound is weak (many items over half a bin).
 
 Example: `anofox_optimize_pack_best_fit_decreasing([4.0, 8.0, 1.0], 10.0)`
 
 ## anofox_optimize_pack_best_of
 
-`anofox_optimize_pack_best_of(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[])`
+`anofox_optimize_pack_best_of(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[], guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Runs every packing algorithm in this family and returns whichever used the fewest bins. Costs the sum of the parts and never loses to any single member; use it when you do not want to choose. Same signature as the other packing functions. A bin fits when its sizes, summed in input order in doubles, are at most the capacity.
+Runs every packing algorithm in this family and returns whichever used the fewest bins. Costs the sum of the parts and never loses to any single member; use it when you do not want to choose. Same signature as the other packing functions. A bin fits when its sizes, summed in input order in doubles, are at most the capacity. The result ends with guarantee, bound and gap: bound is the L1 lower bound on bins_used, ceil(sum of sizes / capacity); guarantee is 'exact' (gap 0) when bins_used meets it and 'heuristic' otherwise, where gap = (bins_used - bound) / bins_used overstates the true distance whenever the L1 bound is weak (many items over half a bin).
 
 Example: `anofox_optimize_pack_best_of([4.0, 8.0, 1.0], 10.0)`
 
 ## anofox_optimize_pack_bin_completion
 
-`anofox_optimize_pack_bin_completion(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[])`
+`anofox_optimize_pack_bin_completion(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[], guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Packs items by BOUNDED BIN COMPLETION: seeds each bin with the largest unplaced item, searches all PAIRS of companions exhaustively for the combination that fills the bin fullest, then tops up greedily with anything that still fits. Not exhaustive over arbitrary subsets and not optimal, but it recovers the exact three-per-bin fills that make every greedy member stall together on triplet-style instances. Costs O(n^2) per bin. Same signature as the other packing functions. A bin fits when its sizes, summed in input order in doubles, are at most the capacity.
+Packs items by BOUNDED BIN COMPLETION: seeds each bin with the largest unplaced item, searches all PAIRS of companions exhaustively for the combination that fills the bin fullest, then tops up greedily with anything that still fits. Not exhaustive over arbitrary subsets and not optimal, but it recovers the exact three-per-bin fills that make every greedy member stall together on triplet-style instances. Costs O(n^2) per bin. Same signature as the other packing functions. A bin fits when its sizes, summed in input order in doubles, are at most the capacity. The result ends with guarantee, bound and gap: bound is the L1 lower bound on bins_used, ceil(sum of sizes / capacity); guarantee is 'exact' (gap 0) when bins_used meets it and 'heuristic' otherwise, where gap = (bins_used - bound) / bins_used overstates the true distance whenever the L1 bound is weak (many items over half a bin).
 
 Example: `anofox_optimize_pack_bin_completion([4.0, 8.0, 1.0], 10.0)`
 
@@ -188,31 +188,31 @@ Example: `anofox_optimize_pack_bin_completion([4.0, 8.0, 1.0], 10.0)`
 
 `anofox_optimize_pack_by(data, item_col, size_col, capacity, group_col, algorithms)` -> table
 
-Table macro: bin packing as one row per item (the anofox integration contract's `assignment` schema, for anofox_plot): the group column, model_id (the algorithm), bin (1-based), item, size, capacity. Each group of data is one instance, packed by every pack_* algorithm in algorithms (default ['best_of']). data is a table name or a '(SELECT ...)' string; the column arguments are column names. A bin fits when its sizes, summed in item_col order in doubles, are at most the capacity.
+Table macro: bin packing as one row per item (the anofox integration contract's `assignment` schema, for anofox_plot): the group column, model_id (the algorithm), bin (1-based), item, size, capacity, guarantee, bound, gap. Each group of data is one instance, packed by every pack_* algorithm in algorithms (default ['best_of']). data is a table name or a '(SELECT ...)' string; the column arguments are column names. A bin fits when its sizes, summed in item_col order in doubles, are at most the capacity. The last columns before row_order, guarantee, bound and gap, are the solver's certificate for that algorithm (the same on each of its rows): see the scalar members.
 
 Example: `SELECT * FROM opt_pack_by('cartons', 'carton', 'size', 10.0, algorithms := ['first_fit_decreasing', 'bin_completion']);`
 
 ## anofox_optimize_pack_first_fit_decreasing
 
-`anofox_optimize_pack_first_fit_decreasing(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[])`
+`anofox_optimize_pack_first_fit_decreasing(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[], guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Packs items into bins by first-fit-decreasing: sorts items largest first and puts each into the first bin it fits. Fast and near-optimal on typical instances, but provably up to 11/9 of optimal and weak on triplet-style instances. Returns bins_used and a 1-based bin number per input item. An empty item list uses 0 bins; a non-empty list of zero-size items uses 1. A bin fits when its sizes, summed in input order in doubles, are at most the capacity.
+Packs items into bins by first-fit-decreasing: sorts items largest first and puts each into the first bin it fits. Fast and near-optimal on typical instances, but provably up to 11/9 of optimal and weak on triplet-style instances. Returns bins_used and a 1-based bin number per input item. An empty item list uses 0 bins; a non-empty list of zero-size items uses 1. A bin fits when its sizes, summed in input order in doubles, are at most the capacity. The result ends with guarantee, bound and gap: bound is the L1 lower bound on bins_used, ceil(sum of sizes / capacity); guarantee is 'exact' (gap 0) when bins_used meets it and 'heuristic' otherwise, where gap = (bins_used - bound) / bins_used overstates the true distance whenever the L1 bound is weak (many items over half a bin).
 
 Example: `anofox_optimize_pack_first_fit_decreasing([4.0, 8.0, 1.0], 10.0)`
 
 ## anofox_optimize_pack_local_search
 
-`anofox_optimize_pack_local_search(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[])`
+`anofox_optimize_pack_local_search(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[], guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Packs items by first-fit-decreasing and then IMPROVES the result: tries to dissolve bins one at a time, from least-loaded upward, by relocating their items into other bins — including a swap that displaces a smaller item to a third bin to make room. Repeats until no bin can be emptied. Slower than the greedy members; on triplet-style instances it does not beat them (use bin_completion there). Same signature as the other packing functions. A bin fits when its sizes, summed in input order in doubles, are at most the capacity.
+Packs items by first-fit-decreasing and then IMPROVES the result: tries to dissolve bins one at a time, from least-loaded upward, by relocating their items into other bins — including a swap that displaces a smaller item to a third bin to make room. Repeats until no bin can be emptied. Slower than the greedy members; on triplet-style instances it does not beat them (use bin_completion there). Same signature as the other packing functions. A bin fits when its sizes, summed in input order in doubles, are at most the capacity. The result ends with guarantee, bound and gap: bound is the L1 lower bound on bins_used, ceil(sum of sizes / capacity); guarantee is 'exact' (gap 0) when bins_used meets it and 'heuristic' otherwise, where gap = (bins_used - bound) / bins_used overstates the true distance whenever the L1 bound is weak (many items over half a bin).
 
 Example: `anofox_optimize_pack_local_search([4.0, 8.0, 1.0], 10.0)`
 
 ## anofox_optimize_pack_next_fit
 
-`anofox_optimize_pack_next_fit(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[])`
+`anofox_optimize_pack_next_fit(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[], guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Packs items into bins by next-fit, in the given order, only ever using the most recently opened bin. The weakest member of the family and the cheapest; included so a search has a poor-but-valid baseline to move away from. A bin fits when its sizes, summed in input order in doubles, are at most the capacity.
+Packs items into bins by next-fit, in the given order, only ever using the most recently opened bin. The weakest member of the family and the cheapest; included so a search has a poor-but-valid baseline to move away from. A bin fits when its sizes, summed in input order in doubles, are at most the capacity. The result ends with guarantee, bound and gap: bound is the L1 lower bound on bins_used, ceil(sum of sizes / capacity); guarantee is 'exact' (gap 0) when bins_used meets it and 'heuristic' otherwise, where gap = (bins_used - bound) / bins_used overstates the true distance whenever the L1 bound is weak (many items over half a bin).
 
 Example: `anofox_optimize_pack_next_fit([4.0, 8.0, 1.0], 10.0)`
 
@@ -220,23 +220,23 @@ Example: `anofox_optimize_pack_next_fit([4.0, 8.0, 1.0], 10.0)`
 
 `anofox_optimize_pack_objectives_by(data, item_col, size_col, capacity, group_col, algorithms)` -> table
 
-Table macro: the objective of bin packing per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (bins_used), value, conf_low, conf_high. Same arguments as pack_by.
+Table macro: the objective of bin packing per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (bins_used, bound, gap, proven_optimal), value, conf_low, conf_high. bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the guarantee is 'exact', else 0.0) are the solver's certificate. bound is the L1 lower bound on bins_used. Same arguments as pack_by.
 
 Example: `SELECT * FROM opt_pack_objectives_by('cartons', 'carton', 'size', 10.0, group_col := 'site');`
 
 ## anofox_optimize_pack_worst_fit_decreasing
 
-`anofox_optimize_pack_worst_fit_decreasing(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[])`
+`anofox_optimize_pack_worst_fit_decreasing(['DOUBLE[]', DOUBLE])` -> `STRUCT(bins_used BIGINT, "assignment" BIGINT[], guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Packs items into bins by worst-fit-decreasing: puts each item into the EMPTIEST bin it fits, spreading load evenly. Usually uses more bins than best-fit but produces balanced loads. Same signature as the other packing functions. A bin fits when its sizes, summed in input order in doubles, are at most the capacity.
+Packs items into bins by worst-fit-decreasing: puts each item into the EMPTIEST bin it fits, spreading load evenly. Usually uses more bins than best-fit but produces balanced loads. Same signature as the other packing functions. A bin fits when its sizes, summed in input order in doubles, are at most the capacity. The result ends with guarantee, bound and gap: bound is the L1 lower bound on bins_used, ceil(sum of sizes / capacity); guarantee is 'exact' (gap 0) when bins_used meets it and 'heuristic' otherwise, where gap = (bins_used - bound) / bins_used overstates the true distance whenever the L1 bound is weak (many items over half a bin).
 
 Example: `anofox_optimize_pack_worst_fit_decreasing([4.0, 8.0, 1.0], 10.0)`
 
 ## anofox_optimize_portfolio_best_of
 
-`anofox_optimize_portfolio_best_of(['DOUBLE[]', 'DOUBLE[]', BIGINT, DOUBLE])` -> `STRUCT(weights DOUBLE[], expected_return DOUBLE, volatility DOUBLE, sharpe DOUBLE)`
+`anofox_optimize_portfolio_best_of(['DOUBLE[]', 'DOUBLE[]', BIGINT, DOUBLE])` -> `STRUCT(weights DOUBLE[], expected_return DOUBLE, volatility DOUBLE, sharpe DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Runs every portfolio algorithm in this family and returns whichever achieved the highest Sharpe ratio. Takes expected_returns (one per asset) and the covariance matrix flattened ROW-MAJOR, a maximum number of holdings, and a per-asset weight cap. Weights sum to 1 over the chosen assets. Returns the weight vector, expected return, volatility and Sharpe ratio (return/volatility).
+Runs every portfolio algorithm in this family and returns whichever achieved the highest Sharpe ratio. Takes expected_returns (one per asset) and the covariance matrix flattened ROW-MAJOR, a maximum number of holdings, and a per-asset weight cap. Weights sum to 1 over the chosen assets. Returns the weight vector, expected return, volatility and Sharpe ratio (return/volatility). The result ends with guarantee, bound and gap: no member proves optimality or computes a bound on Sharpe, so guarantee is always 'heuristic' and bound and gap are NULL.
 
 Example: `anofox_optimize_portfolio_best_of([0.12,0.10,0.10],[0.04,0.036,-0.01,0.036,0.04,-0.01,-0.01,-0.01,0.04], 2, 0.6)`
 
@@ -244,15 +244,15 @@ Example: `anofox_optimize_portfolio_best_of([0.12,0.10,0.10],[0.04,0.036,-0.01,0
 
 `anofox_optimize_portfolio_by(data, item_col, return_col, covariance_data, max_holdings, weight_cap, group_col, algorithms)` -> table
 
-Table macro: a portfolio as one row per asset (the anofox integration contract's `weights` schema, for anofox_plot): the group column, model_id (the algorithm), item, expected_return, weight. covariance_data is a table or '(SELECT ...)' with columns from_id, to_id, value; a pair given once counts both ways. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names.
+Table macro: a portfolio as one row per asset (the anofox integration contract's `weights` schema, for anofox_plot): the group column, model_id (the algorithm), item, expected_return, weight, guarantee, bound, gap. covariance_data is a table or '(SELECT ...)' with columns from_id, to_id, value; a pair given once counts both ways. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names. The last columns before row_order, guarantee, bound and gap, are the solver's certificate for that algorithm (the same on each of its rows): see the scalar members.
 
 Example: `SELECT * FROM opt_portfolio_by('assets', 'ticker', 'expected_return', 'covariance', 5, 0.3);`
 
 ## anofox_optimize_portfolio_greedy_sharpe
 
-`anofox_optimize_portfolio_greedy_sharpe(['DOUBLE[]', 'DOUBLE[]', BIGINT, DOUBLE])` -> `STRUCT(weights DOUBLE[], expected_return DOUBLE, volatility DOUBLE, sharpe DOUBLE)`
+`anofox_optimize_portfolio_greedy_sharpe(['DOUBLE[]', 'DOUBLE[]', BIGINT, DOUBLE])` -> `STRUCT(weights DOUBLE[], expected_return DOUBLE, volatility DOUBLE, sharpe DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Grows the holding set one asset at a time, each time adding whichever most improves Sharpe AFTER re-optimizing the weights — so it can pick a lower-return asset because it diversifies — then SWAPS held assets for unheld ones while that improves Sharpe, which is what lets it choose a different set when the holding limit leaves no room to grow. The member that actually uses the covariance to choose WHICH assets, not just how much of them. Takes expected_returns (one per asset) and the covariance matrix flattened ROW-MAJOR, a maximum number of holdings, and a per-asset weight cap. Weights sum to 1 over the chosen assets. Returns the weight vector, expected return, volatility and Sharpe ratio (return/volatility).
+Grows the holding set one asset at a time, each time adding whichever most improves Sharpe AFTER re-optimizing the weights — so it can pick a lower-return asset because it diversifies — then SWAPS held assets for unheld ones while that improves Sharpe, which is what lets it choose a different set when the holding limit leaves no room to grow. The member that actually uses the covariance to choose WHICH assets, not just how much of them. Takes expected_returns (one per asset) and the covariance matrix flattened ROW-MAJOR, a maximum number of holdings, and a per-asset weight cap. Weights sum to 1 over the chosen assets. Returns the weight vector, expected return, volatility and Sharpe ratio (return/volatility). The result ends with guarantee, bound and gap: no member proves optimality or computes a bound on Sharpe, so guarantee is always 'heuristic' and bound and gap are NULL.
 
 Example: `anofox_optimize_portfolio_greedy_sharpe([0.12,0.10,0.10],[0.04,0.036,-0.01,0.036,0.04,-0.01,-0.01,-0.01,0.04], 2, 0.6)`
 
@@ -260,39 +260,39 @@ Example: `anofox_optimize_portfolio_greedy_sharpe([0.12,0.10,0.10],[0.04,0.036,-
 
 `anofox_optimize_portfolio_objectives_by(data, item_col, return_col, covariance_data, max_holdings, weight_cap, group_col, algorithms)` -> table
 
-Table macro: the objectives of a portfolio per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (expected_return, holdings, sharpe, volatility), value, conf_low, conf_high. Same arguments as portfolio_by.
+Table macro: the objectives of a portfolio per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (bound, expected_return, gap, holdings, proven_optimal, sharpe, volatility), value, conf_low, conf_high. bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the guarantee is 'exact', else 0.0) are the solver's certificate. Same arguments as portfolio_by.
 
 Example: `SELECT * FROM opt_portfolio_objectives_by('assets', 'ticker', 'expected_return', 'covariance', 5, 0.3, algorithms := ['top_return', 'best_of']);`
 
 ## anofox_optimize_portfolio_top_return
 
-`anofox_optimize_portfolio_top_return(['DOUBLE[]', 'DOUBLE[]', BIGINT, DOUBLE])` -> `STRUCT(weights DOUBLE[], expected_return DOUBLE, volatility DOUBLE, sharpe DOUBLE)`
+`anofox_optimize_portfolio_top_return(['DOUBLE[]', 'DOUBLE[]', BIGINT, DOUBLE])` -> `STRUCT(weights DOUBLE[], expected_return DOUBLE, volatility DOUBLE, sharpe DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Picks the highest-expected-return assets up to the holding limit and weights them EQUALLY, ignoring covariance entirely — so it will happily buy assets that all move together. The naive rule, included so a search has something to beat. Takes expected_returns (one per asset) and the covariance matrix flattened ROW-MAJOR, a maximum number of holdings, and a per-asset weight cap. Weights sum to 1 over the chosen assets. Returns the weight vector, expected return, volatility and Sharpe ratio (return/volatility).
+Picks the highest-expected-return assets up to the holding limit and weights them EQUALLY, ignoring covariance entirely — so it will happily buy assets that all move together. The naive rule, included so a search has something to beat. Takes expected_returns (one per asset) and the covariance matrix flattened ROW-MAJOR, a maximum number of holdings, and a per-asset weight cap. Weights sum to 1 over the chosen assets. Returns the weight vector, expected return, volatility and Sharpe ratio (return/volatility). The result ends with guarantee, bound and gap: no member proves optimality or computes a bound on Sharpe, so guarantee is always 'heuristic' and bound and gap are NULL.
 
 Example: `anofox_optimize_portfolio_top_return([0.12,0.10,0.10],[0.04,0.036,-0.01,0.036,0.04,-0.01,-0.01,-0.01,0.04], 2, 0.6)`
 
 ## anofox_optimize_portfolio_top_return_optimized
 
-`anofox_optimize_portfolio_top_return_optimized(['DOUBLE[]', 'DOUBLE[]', BIGINT, DOUBLE])` -> `STRUCT(weights DOUBLE[], expected_return DOUBLE, volatility DOUBLE, sharpe DOUBLE)`
+`anofox_optimize_portfolio_top_return_optimized(['DOUBLE[]', 'DOUBLE[]', BIGINT, DOUBLE])` -> `STRUCT(weights DOUBLE[], expected_return DOUBLE, volatility DOUBLE, sharpe DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Picks the highest-expected-return assets up to the holding limit, then OPTIMISES THE WEIGHTS on that fixed set by projected gradient ascent on Sharpe. Better than equal weighting, but still cannot choose a lower-return asset that would diversify. Takes expected_returns (one per asset) and the covariance matrix flattened ROW-MAJOR, a maximum number of holdings, and a per-asset weight cap. Weights sum to 1 over the chosen assets. Returns the weight vector, expected return, volatility and Sharpe ratio (return/volatility).
+Picks the highest-expected-return assets up to the holding limit, then OPTIMISES THE WEIGHTS on that fixed set by projected gradient ascent on Sharpe. Better than equal weighting, but still cannot choose a lower-return asset that would diversify. Takes expected_returns (one per asset) and the covariance matrix flattened ROW-MAJOR, a maximum number of holdings, and a per-asset weight cap. Weights sum to 1 over the chosen assets. Returns the weight vector, expected return, volatility and Sharpe ratio (return/volatility). The result ends with guarantee, bound and gap: no member proves optimality or computes a bound on Sharpe, so guarantee is always 'heuristic' and bound and gap are NULL.
 
 Example: `anofox_optimize_portfolio_top_return_optimized([0.12,0.10,0.10],[0.04,0.036,-0.01,0.036,0.04,-0.01,-0.01,-0.01,0.04], 2, 0.6)`
 
 ## anofox_optimize_schedule_atcs
 
-`anofox_optimize_schedule_atcs(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE)`
+`anofox_optimize_schedule_atcs(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Sequences jobs by APPARENT TARDINESS COST WITH SETUPS: at each step picks the job maximising priority/processing, discounted by its slack and by the setup needed to switch to it. Unlike EDD and WSPT it weighs due dates, priorities AND setups together, which is what this objective actually trades off. Takes processing_times, due_dates and priorities (one per job) plus the setup matrix flattened ROW-MAJOR over n+1 rows, where index 0 is the VIRTUAL START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row 0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total priority-weighted tardiness of that order, and its makespan.
+Sequences jobs by APPARENT TARDINESS COST WITH SETUPS: at each step picks the job maximising priority/processing, discounted by its slack and by the setup needed to switch to it. Unlike EDD and WSPT it weighs due dates, priorities AND setups together, which is what this objective actually trades off. Takes processing_times, due_dates and priorities (one per job) plus the setup matrix flattened ROW-MAJOR over n+1 rows, where index 0 is the VIRTUAL START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row 0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total priority-weighted tardiness of that order, and its makespan. The result ends with guarantee, bound and gap on total_weighted_tardiness: bound is a LOWER bound (each job finishes no earlier than its cheapest incoming setup plus its processing time, and the last job no earlier than the sum of those over all jobs, a makespan lower bound), NULL when a priority or a setup is negative; gap = (total_weighted_tardiness - bound) / max(total_weighted_tardiness, 1). guarantee is 'heuristic', or 'exact' when the order meets the bound (e.g. nothing is late) and always for schedule_exact. The bound ignores how jobs delay each other, so it is weak when several due dates are tight together: a large gap need not mean a poor order.
 
 Example: `anofox_optimize_schedule_atcs([10.0,10.0],[20.0,5.0],[1.0,3.0],[5.0,5.0,5.0,0.0,2.0,2.0,0.0,2.0,2.0], 2)`
 
 ## anofox_optimize_schedule_best_of
 
-`anofox_optimize_schedule_best_of(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE)`
+`anofox_optimize_schedule_best_of(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Runs every HEURISTIC scheduling member (local_search, atcs, edd, wspt) and returns whichever had the lowest total weighted tardiness. Costs the sum of the parts and never loses to any of them. It deliberately does NOT run schedule_exact, so it stays usable at any size and CAN lose to it: for at most 14 jobs, call schedule_exact for the proven optimum. Takes processing_times, due_dates and priorities (one per job) plus the setup matrix flattened ROW-MAJOR over n+1 rows, where index 0 is the VIRTUAL START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row 0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total priority-weighted tardiness of that order, and its makespan.
+Runs every HEURISTIC scheduling member (local_search, atcs, edd, wspt) and returns whichever had the lowest total weighted tardiness. Costs the sum of the parts and never loses to any of them. It deliberately does NOT run schedule_exact, so it stays usable at any size and CAN lose to it: for at most 14 jobs, call schedule_exact for the proven optimum. Takes processing_times, due_dates and priorities (one per job) plus the setup matrix flattened ROW-MAJOR over n+1 rows, where index 0 is the VIRTUAL START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row 0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total priority-weighted tardiness of that order, and its makespan. The result ends with guarantee, bound and gap on total_weighted_tardiness: bound is a LOWER bound (each job finishes no earlier than its cheapest incoming setup plus its processing time, and the last job no earlier than the sum of those over all jobs, a makespan lower bound), NULL when a priority or a setup is negative; gap = (total_weighted_tardiness - bound) / max(total_weighted_tardiness, 1). guarantee is 'heuristic', or 'exact' when the order meets the bound (e.g. nothing is late) and always for schedule_exact. The bound ignores how jobs delay each other, so it is weak when several due dates are tight together: a large gap need not mean a poor order.
 
 Example: `anofox_optimize_schedule_best_of([10.0,10.0],[20.0,5.0],[1.0,3.0],[5.0,5.0,5.0,0.0,2.0,2.0,0.0,2.0,2.0], 2)`
 
@@ -300,31 +300,31 @@ Example: `anofox_optimize_schedule_best_of([10.0,10.0],[20.0,5.0],[1.0,3.0],[5.0
 
 `anofox_optimize_schedule_by(data, job_col, processing_col, due_col, priority_col, setup_data, group_col, algorithms)` -> table
 
-Table macro: single-machine scheduling as one row per job, a Gantt chart (the anofox integration contract's `schedule` schema, for anofox_plot): the group column, model_id (the algorithm), resource (the group, else 'machine'), task (the job), position, start, end, setup, processing, due, priority, tardiness, status ('on time' / 'late'). A job's setup runs before it, so the last end is the makespan. Each group of data is one machine, scheduled by every schedule_* algorithm in algorithms (default ['best_of']). setup_data is a table or '(SELECT ...)' with columns from_id, to_id, value (from_id NULL: before the first job); a missing pair costs 0. Job ids must be unique per group.
+Table macro: single-machine scheduling as one row per job, a Gantt chart (the anofox integration contract's `schedule` schema, for anofox_plot): the group column, model_id (the algorithm), resource (the group, else 'machine'), task (the job), position, start, end, setup, processing, due, priority, tardiness, status ('on time' / 'late'), guarantee, bound, gap. A job's setup runs before it, so the last end is the makespan. Each group of data is one machine, scheduled by every schedule_* algorithm in algorithms (default ['best_of']). setup_data is a table or '(SELECT ...)' with columns from_id, to_id, value (from_id NULL: before the first job); a missing pair costs 0. Job ids must be unique per group. The last columns before row_order, guarantee, bound and gap, are the solver's certificate for that algorithm (the same on each of its rows): see the scalar members.
 
 Example: `SELECT * FROM opt_schedule_by('jobs', 'job', 'minutes', 'due', 'priority', setup_data := 'changeovers', algorithms := ['edd', 'best_of']);`
 
 ## anofox_optimize_schedule_edd
 
-`anofox_optimize_schedule_edd(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE)`
+`anofox_optimize_schedule_edd(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Sequences jobs by EARLIEST DUE DATE. The textbook rule and optimal for maximum lateness without setups, but it ignores priorities and setup costs entirely, so it can be poor on weighted tardiness. Takes processing_times, due_dates and priorities (one per job) plus the setup matrix flattened ROW-MAJOR over n+1 rows, where index 0 is the VIRTUAL START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row 0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total priority-weighted tardiness of that order, and its makespan.
+Sequences jobs by EARLIEST DUE DATE. The textbook rule and optimal for maximum lateness without setups, but it ignores priorities and setup costs entirely, so it can be poor on weighted tardiness. Takes processing_times, due_dates and priorities (one per job) plus the setup matrix flattened ROW-MAJOR over n+1 rows, where index 0 is the VIRTUAL START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row 0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total priority-weighted tardiness of that order, and its makespan. The result ends with guarantee, bound and gap on total_weighted_tardiness: bound is a LOWER bound (each job finishes no earlier than its cheapest incoming setup plus its processing time, and the last job no earlier than the sum of those over all jobs, a makespan lower bound), NULL when a priority or a setup is negative; gap = (total_weighted_tardiness - bound) / max(total_weighted_tardiness, 1). guarantee is 'heuristic', or 'exact' when the order meets the bound (e.g. nothing is late) and always for schedule_exact. The bound ignores how jobs delay each other, so it is weak when several due dates are tight together: a large gap need not mean a poor order.
 
 Example: `anofox_optimize_schedule_edd([10.0,10.0],[20.0,5.0],[1.0,3.0],[5.0,5.0,5.0,0.0,2.0,2.0,0.0,2.0,2.0], 2)`
 
 ## anofox_optimize_schedule_exact
 
-`anofox_optimize_schedule_exact(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE)`
+`anofox_optimize_schedule_exact(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-The PROVEN OPTIMUM by Held-Karp dynamic programming over (scheduled set, last job). Weighted tardiness with sequence-dependent setups is NP-hard, so this is exponential: it REFUSES more than 14 jobs with an error naming the heuristic to use instead, rather than running for hours. Use it to check how far a heuristic really is on a small instance. Takes processing_times, due_dates and priorities (one per job) plus the setup matrix flattened ROW-MAJOR over n+1 rows, where index 0 is the VIRTUAL START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row 0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total priority-weighted tardiness of that order, and its makespan.
+The PROVEN OPTIMUM by Held-Karp dynamic programming over (scheduled set, last job). Weighted tardiness with sequence-dependent setups is NP-hard, so this is exponential: it REFUSES more than 14 jobs with an error naming the heuristic to use instead, rather than running for hours. Use it to check how far a heuristic really is on a small instance. Takes processing_times, due_dates and priorities (one per job) plus the setup matrix flattened ROW-MAJOR over n+1 rows, where index 0 is the VIRTUAL START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row 0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total priority-weighted tardiness of that order, and its makespan. The result ends with guarantee, bound and gap on total_weighted_tardiness: bound is a LOWER bound (each job finishes no earlier than its cheapest incoming setup plus its processing time, and the last job no earlier than the sum of those over all jobs, a makespan lower bound), NULL when a priority or a setup is negative; gap = (total_weighted_tardiness - bound) / max(total_weighted_tardiness, 1). guarantee is 'heuristic', or 'exact' when the order meets the bound (e.g. nothing is late) and always for schedule_exact. The bound ignores how jobs delay each other, so it is weak when several due dates are tight together: a large gap need not mean a poor order.
 
 Example: `anofox_optimize_schedule_exact([10.0,10.0],[20.0,5.0],[1.0,3.0],[5.0,5.0,5.0,0.0,2.0,2.0,0.0,2.0,2.0], 2)`
 
 ## anofox_optimize_schedule_local_search
 
-`anofox_optimize_schedule_local_search(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE)`
+`anofox_optimize_schedule_local_search(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Sequences by ATCS and then improves with two moves while they reduce weighted tardiness: swapping ANY two jobs, and RELOCATING one job to any other position (under sequence-dependent setups, moving a job next to a cheap predecessor is the move that matters). Slower than the dispatch rules and usually better than any of them alone, but a local optimum, not a proven one. Takes processing_times, due_dates and priorities (one per job) plus the setup matrix flattened ROW-MAJOR over n+1 rows, where index 0 is the VIRTUAL START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row 0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total priority-weighted tardiness of that order, and its makespan.
+Sequences by ATCS and then improves with two moves while they reduce weighted tardiness: swapping ANY two jobs, and RELOCATING one job to any other position (under sequence-dependent setups, moving a job next to a cheap predecessor is the move that matters). Slower than the dispatch rules and usually better than any of them alone, but a local optimum, not a proven one. Takes processing_times, due_dates and priorities (one per job) plus the setup matrix flattened ROW-MAJOR over n+1 rows, where index 0 is the VIRTUAL START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row 0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total priority-weighted tardiness of that order, and its makespan. The result ends with guarantee, bound and gap on total_weighted_tardiness: bound is a LOWER bound (each job finishes no earlier than its cheapest incoming setup plus its processing time, and the last job no earlier than the sum of those over all jobs, a makespan lower bound), NULL when a priority or a setup is negative; gap = (total_weighted_tardiness - bound) / max(total_weighted_tardiness, 1). guarantee is 'heuristic', or 'exact' when the order meets the bound (e.g. nothing is late) and always for schedule_exact. The bound ignores how jobs delay each other, so it is weak when several due dates are tight together: a large gap need not mean a poor order.
 
 Example: `anofox_optimize_schedule_local_search([10.0,10.0],[20.0,5.0],[1.0,3.0],[5.0,5.0,5.0,0.0,2.0,2.0,0.0,2.0,2.0], 2)`
 
@@ -332,31 +332,31 @@ Example: `anofox_optimize_schedule_local_search([10.0,10.0],[20.0,5.0],[1.0,3.0]
 
 `anofox_optimize_schedule_objectives_by(data, job_col, processing_col, due_col, priority_col, setup_data, group_col, algorithms)` -> table
 
-Table macro: the objectives of single-machine scheduling per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (late_jobs, makespan, total_weighted_tardiness), value, conf_low, conf_high. Same arguments as schedule_by.
+Table macro: the objectives of single-machine scheduling per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (bound, gap, late_jobs, makespan, proven_optimal, total_weighted_tardiness), value, conf_low, conf_high. bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the guarantee is 'exact', else 0.0) are the solver's certificate. bound is a lower bound on total_weighted_tardiness. Same arguments as schedule_by.
 
 Example: `SELECT * FROM opt_schedule_objectives_by('jobs', 'job', 'minutes', 'due', 'priority', setup_data := 'changeovers');`
 
 ## anofox_optimize_schedule_wspt
 
-`anofox_optimize_schedule_wspt(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE)`
+`anofox_optimize_schedule_wspt(['DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', 'DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Sequences jobs by WEIGHTED SHORTEST PROCESSING TIME (priority/processing, descending). Strong when nearly everything will be late, weak when only a few jobs are, because it ignores due dates and setups. Takes processing_times, due_dates and priorities (one per job) plus the setup matrix flattened ROW-MAJOR over n+1 rows, where index 0 is the VIRTUAL START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row 0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total priority-weighted tardiness of that order, and its makespan.
+Sequences jobs by WEIGHTED SHORTEST PROCESSING TIME (priority/processing, descending). Strong when nearly everything will be late, weak when only a few jobs are, because it ignores due dates and setups. Takes processing_times, due_dates and priorities (one per job) plus the setup matrix flattened ROW-MAJOR over n+1 rows, where index 0 is the VIRTUAL START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row 0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total priority-weighted tardiness of that order, and its makespan. The result ends with guarantee, bound and gap on total_weighted_tardiness: bound is a LOWER bound (each job finishes no earlier than its cheapest incoming setup plus its processing time, and the last job no earlier than the sum of those over all jobs, a makespan lower bound), NULL when a priority or a setup is negative; gap = (total_weighted_tardiness - bound) / max(total_weighted_tardiness, 1). guarantee is 'heuristic', or 'exact' when the order meets the bound (e.g. nothing is late) and always for schedule_exact. The bound ignores how jobs delay each other, so it is weak when several due dates are tight together: a large gap need not mean a poor order.
 
 Example: `anofox_optimize_schedule_wspt([10.0,10.0],[20.0,5.0],[1.0,3.0],[5.0,5.0,5.0,0.0,2.0,2.0,0.0,2.0,2.0], 2)`
 
 ## anofox_optimize_sequence_as_given
 
-`anofox_optimize_sequence_as_given(['DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_setup DOUBLE)`
+`anofox_optimize_sequence_as_given(['DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_setup DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Sequences jobs in the order given, changing nothing. The do-nothing baseline and usually poor; included so a search has a valid option to move away from rather than seeing every member look equally good. `setup` is the n*n matrix flattened ROW-MAJOR: setup[i*n+j] is the cost of running job j immediately after job i. Returns a 1-based job order (items[order[i]] is the i-th job to run) and the total setup cost of that order.
+Sequences jobs in the order given, changing nothing. The do-nothing baseline and usually poor; included so a search has a valid option to move away from rather than seeing every member look equally good. `setup` is the n*n matrix flattened ROW-MAJOR: setup[i*n+j] is the cost of running job j immediately after job i. Returns a 1-based job order (items[order[i]] is the i-th job to run) and the total setup cost of that order. The result ends with guarantee, bound and gap on total_setup: bound is a LOWER bound (every job but the first is entered once and every job but the last is left once, so the cheapest incoming setups, less the largest of them, or likewise the outgoing ones, whichever is larger), gap = (total_setup - bound) / max(total_setup, 1); guarantee is 'heuristic', or 'exact' when the order meets the bound. No member is exact: the bound ignores that the transitions must form one path, so it is often far below the optimum and a large gap need not mean a poor order.
 
 Example: `anofox_optimize_sequence_as_given([0.0,5.0,9.0,5.0,0.0,3.0,9.0,3.0,0.0], 3)`
 
 ## anofox_optimize_sequence_best_of
 
-`anofox_optimize_sequence_best_of(['DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_setup DOUBLE)`
+`anofox_optimize_sequence_best_of(['DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_setup DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Runs every sequencing algorithm in this family and returns whichever had the lowest total setup. Costs the sum of the parts and never loses to any single member. `setup` is the n*n matrix flattened ROW-MAJOR: setup[i*n+j] is the cost of running job j immediately after job i. Returns a 1-based job order (items[order[i]] is the i-th job to run) and the total setup cost of that order.
+Runs every sequencing algorithm in this family and returns whichever had the lowest total setup. Costs the sum of the parts and never loses to any single member. `setup` is the n*n matrix flattened ROW-MAJOR: setup[i*n+j] is the cost of running job j immediately after job i. Returns a 1-based job order (items[order[i]] is the i-th job to run) and the total setup cost of that order. The result ends with guarantee, bound and gap on total_setup: bound is a LOWER bound (every job but the first is entered once and every job but the last is left once, so the cheapest incoming setups, less the largest of them, or likewise the outgoing ones, whichever is larger), gap = (total_setup - bound) / max(total_setup, 1); guarantee is 'heuristic', or 'exact' when the order meets the bound. No member is exact: the bound ignores that the transitions must form one path, so it is often far below the optimum and a large gap need not mean a poor order.
 
 Example: `anofox_optimize_sequence_best_of([0.0,5.0,9.0,5.0,0.0,3.0,9.0,3.0,0.0], 3)`
 
@@ -364,15 +364,15 @@ Example: `anofox_optimize_sequence_best_of([0.0,5.0,9.0,5.0,0.0,3.0,9.0,3.0,0.0]
 
 `anofox_optimize_sequence_by(data, item_col, setup_data, group_col, algorithms)` -> table
 
-Table macro: a sequence as one row per item in run order (the anofox integration contract's `sequence` schema, for anofox_plot): the group column, model_id (the algorithm), position, item, setup (from the item before; 0 for the first), cumulative_setup. setup_data is a table or '(SELECT ...)' with columns from_id, to_id, value: the cost of running to_id right after from_id; a missing pair costs 0. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names.
+Table macro: a sequence as one row per item in run order (the anofox integration contract's `sequence` schema, for anofox_plot): the group column, model_id (the algorithm), position, item, setup (from the item before; 0 for the first), cumulative_setup, guarantee, bound, gap. setup_data is a table or '(SELECT ...)' with columns from_id, to_id, value: the cost of running to_id right after from_id; a missing pair costs 0. Each group of data is one instance, solved by every algorithm in algorithms (default ['best_of']); data is a table name or a '(SELECT ...)' string, the column arguments are column names. The last columns before row_order, guarantee, bound and gap, are the solver's certificate for that algorithm (the same on each of its rows): see the scalar members.
 
 Example: `SELECT * FROM opt_sequence_by('stops', 'stop', 'distances', algorithms := ['nearest_neighbour', 'two_opt']);`
 
 ## anofox_optimize_sequence_nearest_neighbour
 
-`anofox_optimize_sequence_nearest_neighbour(['DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_setup DOUBLE)`
+`anofox_optimize_sequence_nearest_neighbour(['DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_setup DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Sequences jobs by repeatedly jumping to the cheapest unvisited successor, starting from job 0. Fast and usually far better than the given order; its classic failure is stranding an expensive job until last, which it cannot then undo. `setup` is the n*n matrix flattened ROW-MAJOR: setup[i*n+j] is the cost of running job j immediately after job i. Returns a 1-based job order (items[order[i]] is the i-th job to run) and the total setup cost of that order.
+Sequences jobs by repeatedly jumping to the cheapest unvisited successor, starting from job 0. Fast and usually far better than the given order; its classic failure is stranding an expensive job until last, which it cannot then undo. `setup` is the n*n matrix flattened ROW-MAJOR: setup[i*n+j] is the cost of running job j immediately after job i. Returns a 1-based job order (items[order[i]] is the i-th job to run) and the total setup cost of that order. The result ends with guarantee, bound and gap on total_setup: bound is a LOWER bound (every job but the first is entered once and every job but the last is left once, so the cheapest incoming setups, less the largest of them, or likewise the outgoing ones, whichever is larger), gap = (total_setup - bound) / max(total_setup, 1); guarantee is 'heuristic', or 'exact' when the order meets the bound. No member is exact: the bound ignores that the transitions must form one path, so it is often far below the optimum and a large gap need not mean a poor order.
 
 Example: `anofox_optimize_sequence_nearest_neighbour([0.0,5.0,9.0,5.0,0.0,3.0,9.0,3.0,0.0], 3)`
 
@@ -380,15 +380,15 @@ Example: `anofox_optimize_sequence_nearest_neighbour([0.0,5.0,9.0,5.0,0.0,3.0,9.
 
 `anofox_optimize_sequence_objectives_by(data, item_col, setup_data, group_col, algorithms)` -> table
 
-Table macro: the objective of sequencing per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (total_setup), value, conf_low, conf_high. Same arguments as sequence_by.
+Table macro: the objective of sequencing per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (bound, gap, proven_optimal, total_setup), value, conf_low, conf_high. bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the guarantee is 'exact', else 0.0) are the solver's certificate. bound is a lower bound on total_setup. Same arguments as sequence_by.
 
 Example: `SELECT * FROM opt_sequence_objectives_by('stops', 'stop', 'distances');`
 
 ## anofox_optimize_sequence_two_opt
 
-`anofox_optimize_sequence_two_opt(['DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_setup DOUBLE)`
+`anofox_optimize_sequence_two_opt(['DOUBLE[]', BIGINT])` -> `STRUCT("order" BIGINT[], total_setup DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Sequences jobs by nearest-neighbour and then improves with 2-OPT: reverses any segment whose reversal lowers total setup, until none does. The member that can escape a bad greedy start, at O(n^2) per improving pass. `setup` is the n*n matrix flattened ROW-MAJOR: setup[i*n+j] is the cost of running job j immediately after job i. Returns a 1-based job order (items[order[i]] is the i-th job to run) and the total setup cost of that order.
+Sequences jobs by nearest-neighbour and then improves with 2-OPT: reverses any segment whose reversal lowers total setup, until none does. The member that can escape a bad greedy start, at O(n^2) per improving pass. `setup` is the n*n matrix flattened ROW-MAJOR: setup[i*n+j] is the cost of running job j immediately after job i. Returns a 1-based job order (items[order[i]] is the i-th job to run) and the total setup cost of that order. The result ends with guarantee, bound and gap on total_setup: bound is a LOWER bound (every job but the first is entered once and every job but the last is left once, so the cheapest incoming setups, less the largest of them, or likewise the outgoing ones, whichever is larger), gap = (total_setup - bound) / max(total_setup, 1); guarantee is 'heuristic', or 'exact' when the order meets the bound. No member is exact: the bound ignores that the transitions must form one path, so it is often far below the optimum and a large gap need not mean a poor order.
 
 Example: `anofox_optimize_sequence_two_opt([0.0,5.0,9.0,5.0,0.0,3.0,9.0,3.0,0.0], 3)`
 
@@ -402,17 +402,17 @@ Example: `anofox_optimize_version()`
 
 ## anofox_optimize_wave_as_given
 
-`anofox_optimize_wave_as_given(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(wave BIGINT[], avg_weighted_wave DOUBLE)`
+`anofox_optimize_wave_as_given(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(wave BIGINT[], avg_weighted_wave DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Batches orders into capacity-bounded waves in the order given. The do-nothing baseline and usually poor; included so a search has a valid option to move away from. Takes items and priorities (one per order) and a per-wave capacity. Returns a 1-based wave number per order and the priority-weighted mean wave, sum(wave*priority)/sum(priority) — lower is better. A wave fits when its items, summed in input order in doubles, are at most the capacity; the repair that enforces this may move an order into an EARLIER wave than the algorithm placed it, so it can ship sooner, and avg_weighted_wave is computed from the waves returned.
+Batches orders into capacity-bounded waves in the order given. The do-nothing baseline and usually poor; included so a search has a valid option to move away from. Takes items and priorities (one per order) and a per-wave capacity. Returns a 1-based wave number per order and the priority-weighted mean wave, sum(wave*priority)/sum(priority) — lower is better. A wave fits when its items, summed in input order in doubles, are at most the capacity; the repair that enforces this may move an order into an EARLIER wave than the algorithm placed it, so it can ship sooner, and avg_weighted_wave is computed from the waves returned. The result ends with guarantee, bound and gap on avg_weighted_wave: bound is a LOWER bound from the fractional relaxation (orders split across waves, the highest priority per unit of work filled first), gap = (avg_weighted_wave - bound) / max(avg_weighted_wave, 1); guarantee is 'heuristic', or 'exact' when the waves meet the bound. No member is exact otherwise, and the bound is weak when orders are large relative to a wave.
 
 Example: `anofox_optimize_wave_as_given([3.0,4.0,5.0],[1.0,5.0,1.0], 7.0)`
 
 ## anofox_optimize_wave_best_of
 
-`anofox_optimize_wave_best_of(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(wave BIGINT[], avg_weighted_wave DOUBLE)`
+`anofox_optimize_wave_best_of(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(wave BIGINT[], avg_weighted_wave DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Runs every batching algorithm in this family and returns whichever had the lowest priority-weighted mean wave. Takes items and priorities (one per order) and a per-wave capacity. Returns a 1-based wave number per order and the priority-weighted mean wave, sum(wave*priority)/sum(priority) — lower is better. A wave fits when its items, summed in input order in doubles, are at most the capacity; the repair that enforces this may move an order into an EARLIER wave than the algorithm placed it, so it can ship sooner, and avg_weighted_wave is computed from the waves returned.
+Runs every batching algorithm in this family and returns whichever had the lowest priority-weighted mean wave. Takes items and priorities (one per order) and a per-wave capacity. Returns a 1-based wave number per order and the priority-weighted mean wave, sum(wave*priority)/sum(priority) — lower is better. A wave fits when its items, summed in input order in doubles, are at most the capacity; the repair that enforces this may move an order into an EARLIER wave than the algorithm placed it, so it can ship sooner, and avg_weighted_wave is computed from the waves returned. The result ends with guarantee, bound and gap on avg_weighted_wave: bound is a LOWER bound from the fractional relaxation (orders split across waves, the highest priority per unit of work filled first), gap = (avg_weighted_wave - bound) / max(avg_weighted_wave, 1); guarantee is 'heuristic', or 'exact' when the waves meet the bound. No member is exact otherwise, and the bound is weak when orders are large relative to a wave.
 
 Example: `anofox_optimize_wave_best_of([3.0,4.0,5.0],[1.0,5.0,1.0], 7.0)`
 
@@ -420,15 +420,15 @@ Example: `anofox_optimize_wave_best_of([3.0,4.0,5.0],[1.0,5.0,1.0], 7.0)`
 
 `anofox_optimize_wave_by(data, item_col, size_col, priority_col, capacity, group_col, algorithms)` -> table
 
-Table macro: pick-wave batching as one row per order (the anofox integration contract's `assignment` schema, for anofox_plot): the group column, model_id (the algorithm), wave (1-based), item, size, capacity, priority. Each group of data is one instance, batched by every wave_* algorithm in algorithms (default ['best_of']). data is a table name or a '(SELECT ...)' string; the column arguments are column names. A wave fits when its sizes, summed in item_col order in doubles, are at most the capacity.
+Table macro: pick-wave batching as one row per order (the anofox integration contract's `assignment` schema, for anofox_plot): the group column, model_id (the algorithm), wave (1-based), item, size, capacity, priority, guarantee, bound, gap. Each group of data is one instance, batched by every wave_* algorithm in algorithms (default ['best_of']). data is a table name or a '(SELECT ...)' string; the column arguments are column names. A wave fits when its sizes, summed in item_col order in doubles, are at most the capacity. The last columns before row_order, guarantee, bound and gap, are the solver's certificate for that algorithm (the same on each of its rows): see the scalar members.
 
 Example: `SELECT * FROM opt_wave_by('orders', 'order_id', 'lines', 'priority', 40.0);`
 
 ## anofox_optimize_wave_fewest_waves
 
-`anofox_optimize_wave_fewest_waves(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(wave BIGINT[], avg_weighted_wave DOUBLE)`
+`anofox_optimize_wave_fewest_waves(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(wave BIGINT[], avg_weighted_wave DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Batches largest orders first, minimising the NUMBER of waves rather than the weighted mean wave. Kept deliberately: it optimizes the wrong quantity for this objective, and shows what that costs. Takes items and priorities (one per order) and a per-wave capacity. Returns a 1-based wave number per order and the priority-weighted mean wave, sum(wave*priority)/sum(priority) — lower is better. A wave fits when its items, summed in input order in doubles, are at most the capacity; the repair that enforces this may move an order into an EARLIER wave than the algorithm placed it, so it can ship sooner, and avg_weighted_wave is computed from the waves returned.
+Batches largest orders first, minimising the NUMBER of waves rather than the weighted mean wave. Kept deliberately: it optimizes the wrong quantity for this objective, and shows what that costs. Takes items and priorities (one per order) and a per-wave capacity. Returns a 1-based wave number per order and the priority-weighted mean wave, sum(wave*priority)/sum(priority) — lower is better. A wave fits when its items, summed in input order in doubles, are at most the capacity; the repair that enforces this may move an order into an EARLIER wave than the algorithm placed it, so it can ship sooner, and avg_weighted_wave is computed from the waves returned. The result ends with guarantee, bound and gap on avg_weighted_wave: bound is a LOWER bound from the fractional relaxation (orders split across waves, the highest priority per unit of work filled first), gap = (avg_weighted_wave - bound) / max(avg_weighted_wave, 1); guarantee is 'heuristic', or 'exact' when the waves meet the bound. No member is exact otherwise, and the bound is weak when orders are large relative to a wave.
 
 Example: `anofox_optimize_wave_fewest_waves([3.0,4.0,5.0],[1.0,5.0,1.0], 7.0)`
 
@@ -436,23 +436,23 @@ Example: `anofox_optimize_wave_fewest_waves([3.0,4.0,5.0],[1.0,5.0,1.0], 7.0)`
 
 `anofox_optimize_wave_objectives_by(data, item_col, size_col, priority_col, capacity, group_col, algorithms)` -> table
 
-Table macro: the objectives of pick-wave batching per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (avg_weighted_wave, waves_used), value, conf_low, conf_high. Same arguments as wave_by.
+Table macro: the objectives of pick-wave batching per group and algorithm (the anofox integration contract's `summary` schema): the group column, model_id (the algorithm), metric (avg_weighted_wave, bound, gap, proven_optimal, waves_used), value, conf_low, conf_high. bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the guarantee is 'exact', else 0.0) are the solver's certificate. bound is a lower bound on avg_weighted_wave. Same arguments as wave_by.
 
 Example: `SELECT * FROM opt_wave_objectives_by('orders', 'order_id', 'lines', 'priority', 40.0, algorithms := ['as_given', 'best_of']);`
 
 ## anofox_optimize_wave_priority_density
 
-`anofox_optimize_wave_priority_density(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(wave BIGINT[], avg_weighted_wave DOUBLE)`
+`anofox_optimize_wave_priority_density(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(wave BIGINT[], avg_weighted_wave DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Batches by highest priority PER UNIT OF WORK, since an urgent order that fills a whole wave delays everything behind it. Usually beats plain priority-first when order sizes vary widely. Takes items and priorities (one per order) and a per-wave capacity. Returns a 1-based wave number per order and the priority-weighted mean wave, sum(wave*priority)/sum(priority) — lower is better. A wave fits when its items, summed in input order in doubles, are at most the capacity; the repair that enforces this may move an order into an EARLIER wave than the algorithm placed it, so it can ship sooner, and avg_weighted_wave is computed from the waves returned.
+Batches by highest priority PER UNIT OF WORK, since an urgent order that fills a whole wave delays everything behind it. Usually beats plain priority-first when order sizes vary widely. Takes items and priorities (one per order) and a per-wave capacity. Returns a 1-based wave number per order and the priority-weighted mean wave, sum(wave*priority)/sum(priority) — lower is better. A wave fits when its items, summed in input order in doubles, are at most the capacity; the repair that enforces this may move an order into an EARLIER wave than the algorithm placed it, so it can ship sooner, and avg_weighted_wave is computed from the waves returned. The result ends with guarantee, bound and gap on avg_weighted_wave: bound is a LOWER bound from the fractional relaxation (orders split across waves, the highest priority per unit of work filled first), gap = (avg_weighted_wave - bound) / max(avg_weighted_wave, 1); guarantee is 'heuristic', or 'exact' when the waves meet the bound. No member is exact otherwise, and the bound is weak when orders are large relative to a wave.
 
 Example: `anofox_optimize_wave_priority_density([3.0,4.0,5.0],[1.0,5.0,1.0], 7.0)`
 
 ## anofox_optimize_wave_priority_first
 
-`anofox_optimize_wave_priority_first(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(wave BIGINT[], avg_weighted_wave DOUBLE)`
+`anofox_optimize_wave_priority_first(['DOUBLE[]', 'DOUBLE[]', DOUBLE])` -> `STRUCT(wave BIGINT[], avg_weighted_wave DOUBLE, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)`
 
-Batches HIGHEST PRIORITY FIRST, so urgent orders land in early waves. Directly targets the weighted-wave objective; can waste capacity when an urgent order is also large. Takes items and priorities (one per order) and a per-wave capacity. Returns a 1-based wave number per order and the priority-weighted mean wave, sum(wave*priority)/sum(priority) — lower is better. A wave fits when its items, summed in input order in doubles, are at most the capacity; the repair that enforces this may move an order into an EARLIER wave than the algorithm placed it, so it can ship sooner, and avg_weighted_wave is computed from the waves returned.
+Batches HIGHEST PRIORITY FIRST, so urgent orders land in early waves. Directly targets the weighted-wave objective; can waste capacity when an urgent order is also large. Takes items and priorities (one per order) and a per-wave capacity. Returns a 1-based wave number per order and the priority-weighted mean wave, sum(wave*priority)/sum(priority) — lower is better. A wave fits when its items, summed in input order in doubles, are at most the capacity; the repair that enforces this may move an order into an EARLIER wave than the algorithm placed it, so it can ship sooner, and avg_weighted_wave is computed from the waves returned. The result ends with guarantee, bound and gap on avg_weighted_wave: bound is a LOWER bound from the fractional relaxation (orders split across waves, the highest priority per unit of work filled first), gap = (avg_weighted_wave - bound) / max(avg_weighted_wave, 1); guarantee is 'heuristic', or 'exact' when the waves meet the bound. No member is exact otherwise, and the bound is weak when orders are large relative to a wave.
 
 Example: `anofox_optimize_wave_priority_first([3.0,4.0,5.0],[1.0,5.0,1.0], 7.0)`
 

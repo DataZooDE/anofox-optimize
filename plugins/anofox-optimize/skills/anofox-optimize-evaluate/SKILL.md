@@ -29,13 +29,20 @@ compare against the weak member.
 
 ## Critical gotchas
 
-1. **Only two members can prove optimality, within limits.** `schedule_exact`
-   refuses above 14 jobs (exponential). `knapsack_best_of` (and its alias
-   `knapsack_exact`) is exact only where its dynamic program ran: up to 50
-   million cells and `anofox_optimize_knapsack_max_memory` (default 512MB,
-   64MB in DuckDB-Wasm), with weights in multiples of 0.0001 whose sums are
-   exact in doubles. Past the limits it **silently** returns its best greedy
-   answer and nothing in the result says so. Everything else is heuristic.
+1. **Read the certificate first.** Every result ends with `guarantee`
+   (`'exact'` or `'heuristic'`), `bound` and `gap`; long forms carry them
+   before `row_order`, summaries as the metrics `bound`, `gap` and
+   `proven_optimal`. Only two members are built to prove optimality, within
+   limits: `schedule_exact` refuses above 14 jobs (exponential);
+   `knapsack_best_of` (and its alias `knapsack_exact`) is `'exact'` only where
+   its dynamic program ran on exact units: up to 50 million cells and
+   `anofox_optimize_knapsack_max_memory` (default 512MB, 64MB in
+   DuckDB-Wasm), with weights in multiples of 0.0001 and an answer that fit in
+   doubles unrepaired. Past the limits its greedy answer comes back
+   `'heuristic'` with the Dantzig bound. A heuristic that meets its family's
+   simple bound is `'exact'` too; otherwise the gap is an upper estimate, and
+   on hard instances mostly the bound's weakness. Assortment and portfolio
+   have no bound (NULL).
 2. **Objectives are the solver's own numbers**, not recomputed. For an
    independent check, recompute from the decision (examples below).
 3. **"Fits" is the item-order sum in doubles.** Check capacity with
@@ -62,7 +69,10 @@ compare against the weak member.
 
 Same arguments as the matching `*_by`; one row per group, algorithm and metric
 (`model_id, metric, value, conf_low, conf_high, row_order`; the confidence
-columns are NULL — these are deterministic decisions).
+columns are NULL — these are deterministic decisions). Every summary also has
+the metrics `bound` and `gap` (NULL value when no bound is known) and
+`proven_optimal` (1.0 when the guarantee is `'exact'`, else 0.0), not repeated
+in the table below.
 
 | Objectives | Metrics |
 |---|---|

@@ -73,15 +73,30 @@ FROM shipments;
 
 ## Honesty about guarantees
 
+Every answer says what it proves. Each scalar result STRUCT ends with three
+fields, and every `_by` long form carries them as columns right before
+`row_order`:
+
+- **`guarantee`**: `'exact'` (proven optimal, gap 0) or `'heuristic'` (valid,
+  optimality not proven);
+- **`bound`**: a proven bound on the family's primary objective, which each
+  description names (a lower bound when minimizing, an upper bound when
+  maximizing), NULL when none is known;
+- **`gap`**: `|objective - bound| / max(|objective|, 1)`, NULL without a bound.
+
 `schedule_exact` returns a **proven optimum** and refuses what it cannot
-solve. `knapsack_best_of` (also callable as `knapsack_exact`, an alias)
-returns one only when its dynamic program ran, inside a cell and memory
-limit, with weights in multiples of 0.0001 whose sums are exact in doubles (a
+solve. `knapsack_best_of` (also callable as `knapsack_exact`, an alias) is
+`'exact'` only when its dynamic program ran, inside a cell and memory limit,
+on weights in multiples of 0.0001 and its answer fit in doubles as it was (a
 selection fits when its weights, summed in doubles, are within capacity, so
-0.1 + 0.2 does not fit 0.3). Past the limits it silently returns its best
-greedy answer, and nothing in the result says which case occurred; see
+0.1 + 0.2 does not fit 0.3). Past the limits it returns its best greedy
+answer labelled `'heuristic'`, with the Dantzig (LP) bound; see
 [docs/theory/02](docs/theory/02-packing-and-knapsack.md#knapsack-knapsack_).
-Everything else is heuristic and comes with no guarantee attached.
+The heuristic members carry simple bounds (the L1 bound for packing and waves,
+cheapest-setup bounds for sequencing and scheduling, Dantzig for knapsack), and
+one that meets its bound is reported `'exact'`. Those bounds are weak on hard
+instances, so a large gap may be the bound's fault rather than the answer's.
+Assortment and portfolio compute no bound: always `'heuristic'`, bound NULL.
 
 Each family also ships a deliberately **weak** member (`pack_next_fit`,
 `portfolio_top_return`, `assortment_top_margin`, `sequence_as_given`). You
@@ -134,6 +149,9 @@ SELECT anofox_plot(t) FROM opt_schedule_objectives_by('jobs', 'job', 'minutes', 
   solvers since v2026.10.26).
 - **`row_order`** (the last column of every producer) numbers the rows 1..n in the
   producer's own order, so a consumer can keep it: `list(t ORDER BY t.row_order)`.
+- **`guarantee`, `bound`, `gap`** come right before it in every long form, the
+  solver's certificate for that algorithm; every summary reports them as the
+  metrics `bound`, `gap` and `proven_optimal`.
 - **`group_col` splits the rows into instances**, e.g. one packing per warehouse.
   In a schedule each group is a machine: one lane of the Gantt chart. The assignment
   plot does not separate groups, so plot packings and waves one group at a time

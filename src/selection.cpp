@@ -5,6 +5,7 @@
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "duckdb/parser/parsed_data/create_scalar_function_info.hpp"
 
+#include "certificate_row.hpp"
 #include "register_alias.hpp"
 #include "duckdb_compat/list_vector.hpp"
 #include "duckdb_compat/struct_vector.hpp"
@@ -490,10 +491,10 @@ static void AddPortfolioFunction(ExtensionLoader &loader, const string &name,
                                  Portfolio (*fn)(const vector<double> &, const vector<double> &,
                                                  idx_t, idx_t, double),
                                  const string &description, const string &example, const string &alias_of) {
-	auto return_type = LogicalType::STRUCT({{"weights", LogicalType::LIST(LogicalType::DOUBLE)},
-	                                        {"expected_return", LogicalType::DOUBLE},
-	                                        {"volatility", LogicalType::DOUBLE},
-	                                        {"sharpe", LogicalType::DOUBLE}});
+	auto return_type = StructWithCertificate({{"weights", LogicalType::LIST(LogicalType::DOUBLE)},
+	                                          {"expected_return", LogicalType::DOUBLE},
+	                                          {"volatility", LogicalType::DOUBLE},
+	                                          {"sharpe", LogicalType::DOUBLE}});
 	ScalarFunction function(
 	    duckdb_compat::FunctionName(name),
 	    {LogicalType::LIST(LogicalType::DOUBLE), LogicalType::LIST(LogicalType::DOUBLE),
@@ -562,6 +563,8 @@ static void AddPortfolioFunction(ExtensionLoader &loader, const string &name,
 				    child[offset + i] = p.weights[i];
 			    }
 			    offset += p.weights.size();
+			    // No member proves anything about Sharpe: heuristic, no bound.
+			    PutCertificate(entries, row, Certificate::Heuristic(p.sharpe));
 		    }
 		    duckdb_compat::MutableValidity(ListVector::GetEntry(w_vec)).SetAllValid(offset);
 		    ListVector::SetListSize(w_vec, offset);
@@ -586,8 +589,8 @@ static void AddAssortmentFunction(ExtensionLoader &loader, const string &name,
                                   Assortment (*fn)(const vector<double> &, const vector<double> &,
                                                    const vector<double> &, idx_t, idx_t),
                                   const string &description, const string &example, const string &alias_of) {
-	auto return_type = LogicalType::STRUCT({{"listed", LogicalType::LIST(LogicalType::BOOLEAN)},
-	                                        {"captured_margin", LogicalType::DOUBLE}});
+	auto return_type = StructWithCertificate(
+	    {{"listed", LogicalType::LIST(LogicalType::BOOLEAN)}, {"captured_margin", LogicalType::DOUBLE}});
 	ScalarFunction function(
 	    duckdb_compat::FunctionName(name),
 	    {LogicalType::LIST(LogicalType::DOUBLE), LogicalType::LIST(LogicalType::DOUBLE),
@@ -645,6 +648,8 @@ static void AddAssortmentFunction(ExtensionLoader &loader, const string &name,
 				    child[offset + i] = a.listed[i];
 			    }
 			    offset += a.listed.size();
+			    // No member enumerates: heuristic, no bound.
+			    PutCertificate(entries, row, Certificate::Heuristic(a.captured_margin));
 		    }
 		    duckdb_compat::MutableValidity(ListVector::GetEntry(listed_vec)).SetAllValid(offset);
 		    ListVector::SetListSize(listed_vec, offset);
@@ -675,7 +680,8 @@ void RegisterSelectionFunctions(ExtensionLoader &loader) {
 	    " Takes margins and base_demands (one per product) plus the substitution matrix "
 	    "flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand "
 	    "that moves to product i — and a shelf limit. Returns a boolean per product and "
-	    "the resulting captured margin.";
+	    "the resulting captured margin. The result ends with guarantee, bound and gap: no member proves "
+	    "optimality or computes a bound, so guarantee is always 'heuristic' and bound and gap are NULL.";
 	const string shape =
 	    " MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus "
 	    "the demand the OTHER LISTED products take from it). Listing near-duplicates "
@@ -743,7 +749,9 @@ void RegisterSelectionFunctions(ExtensionLoader &loader) {
 	    " Takes expected_returns (one per asset) and the covariance matrix flattened "
 	    "ROW-MAJOR, a maximum number of holdings, and a per-asset weight cap. Weights "
 	    "sum to 1 over the chosen assets. Returns the weight vector, expected return, "
-	    "volatility and Sharpe ratio (return/volatility).";
+	    "volatility and Sharpe ratio (return/volatility). The result ends with guarantee, bound and gap: no "
+	    "member proves optimality or computes a bound on Sharpe, so guarantee is always 'heuristic' and bound "
+	    "and gap are NULL.";
 	const string pex = "([0.12,0.10,0.10],[0.04,0.036,-0.01,0.036,0.04,-0.01,-0.01,-0.01,0.04], 2, 0.6)";
 
 	AddPortfolioFamily(loader, "portfolio_top_return", TopReturnEqualWeight,

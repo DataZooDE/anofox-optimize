@@ -50,6 +50,9 @@ Two ways to run a family:
    `algorithms := ['exact']` still works and returns what `'best_of'` does.
 6. **The last column is always `row_order`** (1..n in the producer's own
    order). Sort by it to keep the producer's order: `ORDER BY row_order`.
+   The three before it, `guarantee, bound, gap`, are the solver's certificate
+   for that algorithm (`'exact'` only when proven optimal); report them with
+   the answer.
 7. **Two assortment families, same arguments, opposite economics. Never pick
    one by default.** Ask first: when a product is dropped, does its demand
    vanish, and do listed look-alikes split sales (`opt_assortment_by`,
@@ -208,6 +211,8 @@ SELECT opt_pack_next_fit(s, 1000.0).bins_used             AS next_fit,
        opt_pack_best_of(s, 1000.0).bins_used              AS best
 FROM (SELECT list(size ORDER BY item_id) AS s FROM items);
 ```
+
+Every scalar result also ends with `guarantee, bound, gap`.
 
 | Family | Scalar members | Returns |
 |---|---|---|
