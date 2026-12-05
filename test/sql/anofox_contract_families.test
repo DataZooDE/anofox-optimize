@@ -407,6 +407,8 @@ opt_schedule_by	schedule
 opt_schedule_objectives_by	summary
 opt_sequence_by	sequence
 opt_sequence_objectives_by	summary
+opt_transport_by	flow
+opt_transport_objectives_by	summary
 opt_wave_by	assignment
 opt_wave_objectives_by	summary
 
@@ -441,7 +443,7 @@ opt_assortment_recapture_by	assortment_recapture_
 query I
 SELECT count(*) FROM duckdb_functions() WHERE tags['anofox.contract'] = '1';
 ----
-40
+44
 
 query I
 WITH t AS (FROM opt_sequence_by('many', 'item', '(SELECT from_id, to_id, value FROM many_pairs)', group_col := 'my group',
