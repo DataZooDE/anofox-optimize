@@ -177,6 +177,23 @@ SELECT count(*) FILTER (WHERE from_id IS NULL) AS first_job_setups FROM my_chang
 <!-- /family:transport -->
 
 <!-- family:multidim -->
+### Several dimensions: one row per item and dimension
+
+`opt_knapsack_md_by` and `opt_pack_vector_by` take long-form data — one row per
+item and dimension — and a capacity table with the fixed columns
+`(dim, capacity)`, one row per dimension, shared by every group. A wide table
+becomes long with `unnest`:
+
+```sql
+SELECT vm, unnest(['cpu', 'ram']) AS resource, unnest([cpu, ram]) AS amount
+FROM (VALUES (1, 14.0, 16.0), (2, 4.0, 72.0)) AS t(vm, cpu, ram);
+```
+
+Every item needs a row for every dimension (write 0 where it uses none). A
+missing row, a dimension absent from the capacity table, a repeated
+(item, dimension) and — for the knapsack — a value that differs between an
+item's rows each raise. Dimensions are ordered by `dim`, so the scalar's lists
+are `[item][dim]` in that order.
 <!-- /family:multidim -->
 
 ## Types

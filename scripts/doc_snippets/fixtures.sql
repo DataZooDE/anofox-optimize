@@ -120,4 +120,22 @@ SELECT * FROM (VALUES ('AAA', 'AAA', 0.040), ('BBB', 'BBB', 0.030), ('CCC', 'CCC
 -- /family:transport
 
 -- family:multidim
+-- vm_demand(vm, resource, amount): one row per VM and resource; host_size(dim, capacity): one row per
+-- resource. Six VMs that fill two hosts exactly (VMs 1, 3, 5 and 2, 4, 6), listed by role.
+CREATE TABLE vm_demand AS
+SELECT vm, unnest(['cpu', 'ram']) AS resource, unnest([cpu, ram]) AS amount
+FROM (VALUES (1, 14.0, 16.0), (2, 15.0, 20.0), (3, 4.0, 72.0), (4, 5.0, 68.0), (5, 14.0, 40.0), (6, 12.0, 40.0))
+     AS t(vm, cpu, ram);
+CREATE TABLE host_size AS SELECT * FROM (VALUES ('cpu', 32.0), ('ram', 128.0)) AS t(dim, capacity);
+
+-- consignment_dims(item, dim, value, amount): one row per consignment and dimension, the value repeated;
+-- truck(dim, capacity). Heavy-and-small against light-and-bulky consignments.
+CREATE TABLE consignment_dims AS
+SELECT item, unnest(['kg', 'm3']) AS dim, value, unnest([kg, m3]) AS amount
+FROM (VALUES (1, 264.0, 270.0, 1.0), (2, 375.0, 340.0, 3.0), (3, 513.0, 260.0, 9.0), (4, 738.0, 90.0, 12.0),
+             (5, 570.0, 360.0, 9.0), (6, 407.0, 330.0, 5.0), (7, 564.0, 100.0, 9.0), (8, 488.0, 50.0, 11.0),
+             (9, 240.0, 250.0, 2.0), (10, 532.0, 410.0, 3.0), (11, 479.0, 300.0, 8.0), (12, 439.0, 360.0, 9.0),
+             (13, 578.0, 50.0, 10.0), (14, 469.0, 60.0, 10.0))
+     AS t(item, value, kg, m3);
+CREATE TABLE truck AS SELECT * FROM (VALUES ('kg', 1000.0), ('m3', 20.0)) AS t(dim, capacity);
 -- /family:multidim

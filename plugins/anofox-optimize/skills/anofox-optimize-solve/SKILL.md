@@ -174,6 +174,25 @@ FROM opt_pack_by('(SELECT * FROM items WHERE warehouse_id = 1)', 'item_id', 'siz
 <!-- /family:transport -->
 
 <!-- family:multidim -->
+### Several capacities: VM placement and truck loading
+
+```sql
+SELECT model_id, bin, item, dim, size, capacity, guarantee
+FROM opt_pack_vector_by('vm_demand', 'vm', 'resource', 'amount', 'host_size',
+                        algorithms := ['next_fit', 'first_fit_decreasing', 'best_of'])
+ORDER BY row_order;
+```
+
+```sql
+SELECT model_id, metric, value
+FROM opt_knapsack_md_objectives_by('consignment_dims', 'item', 'dim', 'value', 'amount', 'truck',
+                                   algorithms := ['greedy_dominant', 'greedy_surrogate', 'exact'])
+ORDER BY row_order;
+```
+
+`opt_pack_vector_objectives_by` and `opt_knapsack_md_by` take the same
+arguments. `exact` refuses above its limit (40 items for packing, 100 for the
+knapsack) with every other field NULL; `best_of` then answers heuristically.
 <!-- /family:multidim -->
 
 ## Joining the decision back to your rows
