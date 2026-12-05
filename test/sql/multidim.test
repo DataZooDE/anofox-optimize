@@ -292,32 +292,35 @@ b	best_of	1	r1	units	2.0	7.0	exact	1.0	8
 # The certificate columns come right before row_order.
 query I
 SELECT list(column_name)[-4:] FROM (
-  DESCRIBE SELECT * FROM opt_pack_vector_by('racks', 'item', 'dim', 'amount', 'rack_cap'));
+  DESCRIBE SELECT * FROM opt_pack_vector_by('racks', 'item', 'dim', 'amount', 'rack_cap', group_col := 'site'));
 ----
 [guarantee, bound, gap, row_order]
 
 statement error
-FROM opt_pack_vector_by('racks', 'item', 'dim', 'amount', '(SELECT ''power'' AS dim, 7.0 AS capacity)');
+FROM opt_pack_vector_by('racks', 'item', 'dim', 'amount', '(SELECT ''power'' AS dim, 7.0 AS capacity)',
+                        group_col := 'site');
 ----
 not in capacity_data
 
 statement error
-FROM opt_pack_vector_by('(SELECT * FROM racks WHERE NOT (item = ''r3'' AND dim = ''units''))', 'item', 'dim', 'amount', 'rack_cap');
+FROM opt_pack_vector_by('(SELECT * FROM racks WHERE NOT (item = ''r3'' AND dim = ''units''))', 'item', 'dim', 'amount', 'rack_cap',
+                        group_col := 'site');
 ----
 no row for every dimension
 
 statement error
 FROM opt_pack_vector_by('(FROM racks UNION ALL SELECT ''a'', ''r1'', ''power'', 1.0)', 'item', 'dim', 'amount', 'rack_cap', group_col := 'site');
 ----
-more than once
+more than one row for dimension 'power' in group 'a'
 
 statement error
-FROM opt_pack_vector_by('racks', 'item', 'dim', 'amount', '(FROM rack_cap UNION ALL SELECT ''power'', 9.0)');
+FROM opt_pack_vector_by('racks', 'item', 'dim', 'amount', '(FROM rack_cap UNION ALL SELECT ''power'', 9.0)',
+                        group_col := 'site');
 ----
 more than once in capacity_data
 
 statement error
-FROM opt_pack_vector_by('racks', 'item', 'dim', 'amount', 'rack_cap', algorithms := ['nope']);
+FROM opt_pack_vector_by('racks', 'item', 'dim', 'amount', 'rack_cap', group_col := 'site', algorithms := ['nope']);
 ----
 unknown algorithm
 

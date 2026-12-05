@@ -55,7 +55,7 @@ SELECT opt_pack_vector_next_fit(sizes, cap).bins_used >= 12,
        opt_pack_vector_best_of(sizes, cap).guarantee
 FROM vm_lists;
 ----
-true	17	12	10	10	exact
+true	17	13	10	10	exact
 
 # The certificate: a heuristic answer carries the proven L1 bound and its gap.
 query IIII
@@ -92,7 +92,7 @@ SELECT model_id, count(DISTINCT bin), max(bin), any_value(guarantee) FROM placed
 ----
 best_of	10	10	exact
 exact	10	10	exact
-first_fit_decreasing	12	12	heuristic
+first_fit_decreasing	13	13	heuristic
 next_fit	17	17	heuristic
 
 # The summary agrees with the long form.

@@ -325,7 +325,8 @@ SELECT anofox_contract_version();
 
 query TT
 SELECT function_name, tags['anofox.output'] FROM duckdb_functions()
-WHERE tags['anofox.contract'] = '1' AND regexp_matches(function_name, '_(pack|wave|schedule)_') ORDER BY 1;
+WHERE tags['anofox.contract'] = '1' AND regexp_matches(function_name, '_(pack|wave|schedule)_')
+  AND NOT contains(function_name, '_pack_vector_') ORDER BY 1;
 ----
 anofox_optimize_pack_by	assignment
 anofox_optimize_pack_objectives_by	summary
@@ -364,6 +365,7 @@ SELECT count(*) FROM duckdb_functions() WHERE tags['anofox.contract'] = '1' AND 
 query I
 SELECT count(*) FROM duckdb_functions()
 WHERE function_type = 'scalar' AND regexp_matches(function_name, '^anofox_optimize_(pack|wave|schedule)_')
+  AND NOT starts_with(function_name, 'anofox_optimize_pack_vector_')  -- its own family (#43), test/sql/multidim.test
   AND regexp_extract(function_name, '^anofox_optimize_(pack|wave|schedule)_(.*)$', 2) NOT IN (
     'best_fit_decreasing', 'best_of', 'bin_completion', 'first_fit_decreasing', 'local_search', 'next_fit',
     'worst_fit_decreasing', 'as_given', 'fewest_waves', 'priority_density', 'priority_first',
