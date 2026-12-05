@@ -3,21 +3,22 @@ name: anofox-optimize-visualize
 description: >
   Showing anofox_optimize decisions as charts and tables: plotting the `*_by`
   and `*_objectives_by` long forms with `anofox_plot` from the
-  anofox_visualization DuckDB extension (container fill per bin, pick waves,
-  a Gantt chart of a schedule with late jobs, selected items, run order with
+  anofox_visualization DuckDB extension (container fill per bin, pick waves, a
+  Gantt chart of a schedule with late jobs, selected items, run order with
   cumulative setup, portfolio weights, model comparisons), the anofox
   integration contract schemas (assignment, schedule, selection, sequence,
-  weights, summary), the `row_order` column, and discovering producers
-  through `duckdb_functions()` tags and `anofox_contract_version()`. Use when
-  the user wants to see, chart, present or report an optimization result, or
-  to wire optimize's output into another anofox extension.
-version: 2026.11.23
+  weights, summary; choice, plan and flow, which anofox_visualization does not
+  plot yet), the `row_order` column, and discovering producers through
+  `duckdb_functions()` tags and `anofox_contract_version()`. Use when the user
+  wants to see, chart, present or report an optimization result, or to wire
+  optimize's output into another anofox extension.
+version: 2026.12.05
 user-invocable: false
 ---
 
 # Anofox Optimize — Visualize the Decision
 
-**Extension:** `anofox_optimize` v2026.11.23 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.05 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 Every `*_by` and `*_objectives_by` long form returns a table in one of the
 anofox integration contract's schemas, which
@@ -74,7 +75,6 @@ SELECT anofox_plot(t) FROM opt_schedule_objectives_by('jobs', 'job', 'minutes', 
     setup_data := 'changeovers', algorithms := ['edd', 'wspt', 'best_of']) t;
 ```
 
-<!-- family:mckp -->
 `opt_mckp_by` produces the `choice` schema: one row per option (unit, option,
 value, cost per budget, budget, selected, status, violated and the
 certificate). anofox-visualization has no `choice` plot yet: plot the
@@ -87,9 +87,7 @@ FROM opt_mckp_objectives_by('levers', 'warehouse', 'lever', 'saving', ['cash', '
 WHERE metric IN ('total_value', 'bound', 'proven_optimal')
 ORDER BY row_order;
 ```
-<!-- /family:mckp -->
 
-<!-- family:lotsize -->
 `lotsize_by` produces the contract's new `plan` schema (one row per item,
 period and scenario: demand, dependent_demand, production, setup, inventory,
 backlog, status, violated, guarantee, bound, gap); anofox-visualization does not
@@ -101,9 +99,7 @@ SELECT period, sum(production) AS made, sum(inventory) AS held
 FROM opt_lotsize_by('lot_demand', 'lot_items', 'lot_usage', 'lot_capacity')
 GROUP BY period ORDER BY period;
 ```
-<!-- /family:lotsize -->
 
-<!-- family:transport -->
 `opt_transport_by` produces a new `flow` schema: one row per lane and
 algorithm with `source, sink, flow, unit_cost, cost, supply, demand, priority,
 unmet, fill_rate, shadow_price, status, guarantee, bound, gap, row_order`.
@@ -115,9 +111,7 @@ PIVOT (SELECT source, sink, flow FROM opt_transport_by('brake_plants', 'brake_cu
                                                         algorithms := ['lp']))
 ON sink USING sum(flow) ORDER BY source;
 ```
-<!-- /family:transport -->
 
-<!-- family:multidim -->
 ### Several dimensions
 
 `opt_pack_vector_by` (`assignment`) and `opt_knapsack_md_by` (`selection`)
@@ -131,7 +125,6 @@ SELECT bin, dim, sum(size) AS load, any_value(capacity) AS capacity
 FROM opt_pack_vector_by('vm_demand', 'vm', 'resource', 'amount', 'host_size')
 GROUP BY ALL ORDER BY bin, dim;
 ```
-<!-- /family:multidim -->
 
 ## Without the visualization extension
 

@@ -2,25 +2,28 @@
 name: anofox-optimize-formulate
 description: >
   Turning a business decision into the right anofox_optimize DuckDB function
-  family and member: loading pallets, cartons or orders onto the fewest
-  trucks / containers / bins; releasing pick waves; choosing which projects,
+  family and member: loading pallets, cartons or orders onto the fewest trucks
+  / containers / bins; releasing pick waves; choosing which projects,
   shipments or items fit a budget or capacity (capital allocation); the
-  production sequence on a line to cut changeover or cleaning time;
-  scheduling jobs against due dates with setup times (late orders,
-  tardiness); shelf assortment, range review, SKU rationalization or
-  delisting (products that cannibalize each other versus delisted demand
-  that moves to the products that stay); picking assets with a holding
-  limit. Use when a user describes such a decision in business terms, asks
-  which approach or family fits, or must choose the assortment model
-  (demand_on_delist 'cannibalize' or 'recapture') or between sequence and
-  schedule.
-version: 2026.11.23
+  production sequence on a line to cut changeover or cleaning time; scheduling
+  jobs against due dates with setup times (late orders, tardiness); shelf
+  assortment, range review, SKU rationalization or delisting (products that
+  cannibalize each other versus delisted demand that moves to the products
+  that stay); picking assets with a holding limit; one option per unit under
+  budgets (marketing mix, capex levels); capacitated lot sizing and production
+  planning (setups, BOM, demand scenarios); allocating scarce supply to
+  customers over lanes; packing or selecting under several capacities at once
+  (weight and volume, CPU and RAM). Use when a user describes such a decision
+  in business terms, asks which approach or family fits, or must choose the
+  assortment model (demand_on_delist 'cannibalize' or 'recapture') or between
+  sequence and schedule.
+version: 2026.12.05
 user-invocable: false
 ---
 
 # Anofox Optimize — Formulate the Decision
 
-**Extension:** `anofox_optimize` v2026.11.23 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.05 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 From "here is my problem" to "this family, this member". Families are named
 after the *shape* of the decision, not the industry: a hospital allocating
@@ -83,9 +86,15 @@ theatre slots and a factory sequencing a press line are the same problem.
 | "which products to keep on a k-slot shelf; similar products steal from each other" | subset of size ≤ k, items interact (cannibalization) | `assortment_*`, `'cannibalize'` |
 | "we must delist down to k products; where does the delisted demand go" | subset of size ≤ k, items interact (recapture) | `assortment_*`, `'recapture'` |
 | "pick at most k assets and how much of each, best risk-adjusted return" | subset of size ≤ k plus continuous weights | `portfolio_*` |
+| "one spend level per region / one option per project, under one or more budgets" | one choice per unit, shared budgets | `mckp_*` |
+| "how much of each item to make in which period; the oven / line is limited; setups cost" | quantities per item and period under capacity (optionally a BOM, demand scenarios) | `lotsize_*` |
+| "supply is short; which plant ships how much to which customer" | flows over lanes, supply limits, unmet demand allowed | `transport_*` |
+| "fits weight AND volume", "CPU AND RAM per host" | subset or packing under several capacities at once | `knapsack_md_*`, `pack_vector_*` |
 
 Not covered: multiple machines with routing, vehicle routing with time windows,
-general MIP. If the honest answer needs a guarantee outside the limits above,
+general MIP. The LP/MIP behind `mckp_*`, `lotsize_*`, `transport_*` and the
+`exact` multi-dimensional members solves only the fixed model each family
+builds; users cannot add constraints. If the honest answer needs a guarantee outside the limits above,
 say that a dedicated MIP solver is the right tool.
 
 ## Recipes
@@ -241,7 +250,6 @@ Maximizes Sharpe with weights summing to 1 and none above the cap. Members:
 SELECT opt_portfolio_best_of([0.10, 0.08, 0.12], [0.04, 0.006, 0.01,  0.006, 0.03, 0.004,  0.01, 0.004, 0.06], 2, 0.7) AS r;
 ```
 
-<!-- family:mckp -->
 ### One option per unit under shared budgets — `mckp_*`
 
 ```text
@@ -268,9 +276,7 @@ SELECT opt_mckp_best_of([1, 1, 1, 2, 2], [0.0, 5.0, 8.0, 0.0, 4.0],
                         [[0.0, 0.0], [3.0, 1.0], [5.0, 2.0], [0.0, 0.0], [2.0, 1.0]], [6.0, 2.0]) AS r;
 -- unit 1 takes its middle option, unit 2 its second: value 9, costs [5, 2]
 ```
-<!-- /family:mckp -->
 
-<!-- family:lotsize -->
 ### How much to make, and when, against capacity — `lotsize_*`
 
 ```text
@@ -312,9 +318,7 @@ FROM (SELECT opt_lotsize_exact([[[30.0, 20.0, 40.0]]],
           'lot_multiple': 10.0, 'initial_inventory': 0.0, 'backlog_cost': NULL}],
         [[1.0]], [[140.0, 140.0, 60.0]], []) AS r);
 ```
-<!-- /family:lotsize -->
 
-<!-- family:transport -->
 ### Scarce supply to customers over lanes — `transport_*`
 
 ```text
@@ -345,9 +349,7 @@ FROM (SELECT opt_transport_best_of([60.0, 40.0], [50.0, 30.0, 40.0], [1.0, 2.0, 
                                    [1, 1, 2, 2], [1, 2, 2, 3], [4.0, 6.0, 5.0, 3.0],
                                    'min_cost', false) AS r);
 ```
-<!-- /family:transport -->
 
-<!-- family:multidim -->
 ### Several capacities at once — `knapsack_md_*` and `pack_vector_*`
 
 When an item uses more than one resource — kg **and** m³ on a truck, CPU
@@ -374,7 +376,6 @@ SELECT opt_knapsack_md_best_of([6.0, 6.0, 10.0], [[5.0, 1.0], [1.0, 5.0], [4.0, 
        opt_pack_vector_best_of([[6.0, 1.0], [1.0, 6.0], [5.0, 5.0]], [7.0, 7.0]).bins_used AS bins;
 -- best 12, bins 2
 ```
-<!-- /family:multidim -->
 
 ## Choosing the member
 

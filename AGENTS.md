@@ -43,16 +43,19 @@ option to move away from — hence `opt_pack_next_fit`.
 - **Never accept nonsense silently.** Negative and non-finite sizes each
   produced confident wrong answers before they were rejected.
 - **A family must name its objective when another family shares its
-  signature.** `assortment_*` and `assortment_recapture_*` take identical
-  arguments and return an identical struct, but score a shelf under
+  signature.** `assortment_*` and the former `assortment_recapture_*` took
+  identical arguments and returned an identical struct, but score a shelf under
   opposite economics — cannibalisation among the listed, versus recapture
   from the delisted. Nothing in the data says which one a caller means.
   This is not hypothetical: a live search called the wrong one in 6 of 6
   runs and converged BELOW a trivial top-(margin*demand) ranking, 63% short
   of the optimum, because optimising one objective while being scored on
-  the other is worse than not optimising at all. Every such description now
-  opens with `MODEL:` and names the sibling family as the alternative. A
-  shared boilerplate sentence would have hidden exactly this.
+  the other is worse than not optimising at all. They are now ONE family
+  with a required `demand_on_delist` argument and no default, and the
+  description names both models with `MODEL:`. A shared boilerplate sentence
+  would have hidden exactly this. Where one family's input could mean
+  another's question (due dates in `sequence_by`), the producer refuses it and
+  names the right family.
 - **A fixture that cannot separate the members proves nothing.** Three
   pilots looked like "the search adds nothing" until their instances were
   checked: 43 distinct policies were scoring one identical value. Build the
@@ -118,3 +121,16 @@ catalog cannot, the path from a business problem to a checked decision.
 
 This extension is pure C++: the algorithms need no Rust crate. Telemetry,
 `docs/`, `scripts/`, and CI workflows are present.
+
+The LP/MIP backend is HiGHS, a pinned submodule in `third_party/highs`,
+compiled INTO the extension with hidden visibility (no shared library, no
+dlopen, DuckDB-Wasm included). `src/solver/highs_model.cpp` is the only file
+that includes it: families build a fixed `LinearTemplate` whose rows carry a
+constraint-group name, so an infeasible result can name what cannot be met.
+Every solve runs single-threaded with a fixed seed. The extension must stay
+dependency free: `make check-linkage` (`scripts/check_linkage.py`) fails on any
+shared library beyond the platform runtime.
+
+Every result ends with the certificate `guarantee, bound, gap`
+(`src/include/guarantee.hpp`); a proven-infeasible result is `'exact'` with no
+plan, and `'refused'` means outside the member's documented limits only.

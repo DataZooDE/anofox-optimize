@@ -4,22 +4,23 @@ description: >
   Judging and comparing anofox_optimize results in DuckDB: the
   `*_objectives_by` table macros (`opt_pack_objectives_by`,
   `opt_schedule_objectives_by`, …) that score every algorithm per group as a
-  model comparison, feasibility checks (every item placed once, no bin over
-  capacity in item order, permutations, holding and position limits), bounds
-  computed in plain SQL, the exact members as ground truth
-  (`opt_schedule_exact` up to 14 jobs, `opt_knapsack_best_of` where its DP
-  runs) and the deliberately weak baselines (`opt_pack_next_fit`,
+  model comparison, the `guarantee`, `bound` and `gap` every result carries
+  (exact / feasible / heuristic / refused), feasibility checks (every item
+  placed once, no bin over capacity in item order, permutations, holding and
+  position limits), bounds computed in plain SQL, the exact members as ground
+  truth (`opt_schedule_exact` up to 14 jobs, `opt_knapsack_best_of` where its
+  DP runs) and the deliberately weak baselines (`opt_pack_next_fit`,
   `opt_schedule_edd`, `opt_sequence_as_given`, …). Use when asked whether an
-  optimization result is feasible or any good, which algorithm did best on
-  the user's data, how far a heuristic is from optimal, what optimizing saves
-  over today's policy, or how to write a test that could actually fail.
-version: 2026.11.23
+  optimization result is feasible or any good, which algorithm did best on the
+  user's data, how far a heuristic is from optimal, what optimizing saves over
+  today's policy, or how to write a test that could actually fail.
+version: 2026.12.05
 user-invocable: false
 ---
 
 # Anofox Optimize — Evaluate and Compare
 
-**Extension:** `anofox_optimize` v2026.11.23 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.05 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 An optimizer's output looks equally plausible whether it is optimal or badly
 wrong. This library's own scheduling local search once returned 168 on an
@@ -297,7 +298,6 @@ FROM m;
 The improved `"order"` is then in positions: `today.job` where `pos = order[k]`
 is the k-th job to run.
 
-<!-- family:mckp -->
 ### Checking a multiple-choice knapsack plan
 
 Every budget must fit by the **ordered** sum (options in unit, option order,
@@ -318,9 +318,7 @@ Read `guarantee` before calling a plan optimal: a heuristic carries the LP
 relaxation as `bound`, and a MIP stopped by `anofox_optimize_time_limit` says
 `'feasible'`. `shadow_price` is the LP relaxation's dual: re-solve with the
 larger budget before promising what the extra budget buys.
-<!-- /family:mckp -->
 
-<!-- family:lotsize -->
 ### Lot sizing: check the plan, not just the cost
 
 The capacity of each resource and period holds when, per item, usage times
@@ -341,9 +339,7 @@ setups fixed at the plan, not a property of the integer problem. The
 heuristics' `bound` is the LP relaxation, weak for setups: a large gap there
 says little. `status = 'not_found'` from a heuristic does not prove there is no
 plan; `'infeasible'` does (guarantee `'exact'`).
-<!-- /family:lotsize -->
 
-<!-- family:transport -->
 ### Allocation: the baselines and what to check
 
 `transport_proportional` (pro-rata: everyone at the same fill rate, freight
@@ -366,9 +362,7 @@ within supply; per sink, within demand. For `'min_cost'` optimality, the MODI
 check (reduced costs ≥ 0 with a dummy source for the shortage) runs in plain
 SQL — see `test/sql/usecase_transport.test`. A `shadow_price` is a slope:
 confirm a capacity decision by re-solving with the extra units.
-<!-- /family:transport -->
 
-<!-- family:multidim -->
 ### Several capacities: check every dimension
 
 The weak members are `pack_vector_next_fit` and `knapsack_md_greedy_dominant`.
@@ -388,7 +382,6 @@ capacity)`); it ignores how dimensions interact, so `heuristic` above it means
 unproven, not necessarily suboptimal. The knapsack `bound` is the LP
 relaxation. A MIP answer repaired by the item-order rule is reported as
 `heuristic`, never `exact`.
-<!-- /family:multidim -->
 
 ## Tests that could fail
 

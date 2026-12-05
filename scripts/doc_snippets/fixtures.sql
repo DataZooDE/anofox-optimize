@@ -110,7 +110,6 @@ SELECT * FROM (VALUES ('AAA', 'AAA', 0.040), ('BBB', 'BBB', 0.030), ('CCC', 'CCC
                       ('CCC', 'EEE', 0.007), ('DDD', 'EEE', 0.002))
        AS t(from_id, to_id, value);
 
--- family:mckp
 -- mckp: 6 warehouses x 3 levers (none, automation, extra staffing), budgets 90 cash and 6 heads;
 -- the optimum is 220 (all 729 plans enumerated in test/sql/usecase_mckp.test).
 CREATE TABLE levers AS
@@ -124,9 +123,7 @@ CREATE TABLE spend_levels AS
 SELECT r AS region, l AS level, (l * (5 + (r * 3) % 6))::DOUBLE AS spend,
        ((2 + (r * 7) % 9) * [0, 1, 4, 5][l + 1])::DOUBLE AS lift
 FROM range(1, 16) a(r), range(0, 4) b(l);
--- /family:mckp
 
--- family:lotsize
 -- lot_demand(item, period, qty), lot_items(item, holding_cost, setup_cost, setup_time, lot_multiple),
 -- lot_usage(item, resource, time_per_unit), lot_capacity(resource, period, available): a bakery, 3 items x 6 days,
 -- one oven that runs only 60 minutes on day 3 (test/sql/usecase_lotsize.test proves the optimum, 693).
@@ -142,9 +139,7 @@ SELECT * FROM (VALUES ('bread', 0.5, 60.0, 20.0, 10.0), ('cake', 1.0, 80.0, 25.0
 CREATE TABLE lot_usage AS SELECT item, 'oven' AS resource, 1.0 AS time_per_unit FROM lot_items;
 CREATE TABLE lot_capacity AS
 SELECT 'oven' AS resource, p AS period, CASE WHEN p = 3 THEN 60.0 ELSE 140.0 END AS available FROM range(1, 7) r(p);
--- /family:lotsize
 
--- family:transport
 -- brake_plants(source, qty), brake_customers(sink, qty, priority) and
 -- brake_freight(source, sink, unit_cost): 588 brake sets against 735 ordered.
 CREATE TABLE brake_plants AS
@@ -160,9 +155,7 @@ FROM (VALUES (1, 1, 11), (1, 2, 14), (1, 3, 21), (1, 4, 21), (1, 5, 32), (1, 6, 
              (3, 1, 30), (3, 2, 27), (3, 3, 20), (3, 4, 19), (3, 5,  9), (3, 6,  5)) AS f(i, j, cost)
 JOIN (SELECT source, row_number() OVER (ORDER BY source) AS i FROM brake_plants) p USING (i)
 JOIN (SELECT sink, row_number() OVER (ORDER BY sink) AS j FROM brake_customers) c USING (j);
--- /family:transport
 
--- family:multidim
 -- vm_demand(vm, resource, amount): one row per VM and resource; host_size(dim, capacity): one row per
 -- resource. Six VMs that fill two hosts exactly (VMs 1, 3, 5 and 2, 4, 6), listed by role.
 CREATE TABLE vm_demand AS
@@ -181,4 +174,3 @@ FROM (VALUES (1, 264.0, 270.0, 1.0), (2, 375.0, 340.0, 3.0), (3, 513.0, 260.0, 9
              (13, 578.0, 50.0, 10.0), (14, 469.0, 60.0, 10.0))
      AS t(item, value, kg, m3);
 CREATE TABLE truck AS SELECT * FROM (VALUES ('kg', 1000.0), ('m3', 20.0)) AS t(dim, capacity);
--- /family:multidim

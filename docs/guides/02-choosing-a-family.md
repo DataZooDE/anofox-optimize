@@ -152,7 +152,6 @@ opt_matrix_from_triples(list(from_idx), list(to_idx), list(value), n, index_base
 `0` for ids numbered from 0. Missing cells become 0; duplicates raise rather than silently
 keeping the last one. See [Working With Your Tables](03-working-with-your-tables.md).
 
-<!-- family:mckp -->
 ### One option per unit, shared budgets — `mckp_*`
 
 | Shape | You are choosing | Family |
@@ -172,9 +171,7 @@ an explicit "do nothing" option (value 0, cost 0) if it may stay as it is.
   marginal value.
 
 See [the mckp guide](families/mckp.md).
-<!-- /family:mckp -->
 
-<!-- family:lotsize -->
 ### How much to make in each period — `lotsize_*`
 
 Demand per item and period, setup and holding costs, a capacity per resource
@@ -183,9 +180,7 @@ and period: capacitated lot sizing. `lot_for_lot` is the weak baseline,
 `best_of` the default. Optional: a BOM (dependent demand inside the model) and
 demand scenarios (a two-stage plan optimal for the sample of scenarios given).
 See [the lot sizing guide](families/lotsize.md).
-<!-- /family:lotsize -->
 
-<!-- family:transport -->
 ### Allocation — `transport_*`
 
 | Shape | You are choosing | Family |
@@ -207,9 +202,7 @@ FROM opt_transport_by('brake_plants', 'brake_customers', 'brake_freight',
                       algorithms := ['proportional', 'best_of'])
 GROUP BY model_id ORDER BY model_id;
 ```
-<!-- /family:transport -->
 
-<!-- family:multidim -->
 ## More than one capacity
 
 If an item uses several resources at once — weight **and** volume, CPU **and**
@@ -221,7 +214,6 @@ which would check one dimension and overfill another. See
 ```sql
 SELECT opt_pack_vector_best_of([[6.0, 1.0], [1.0, 6.0], [5.0, 5.0]], [7.0, 7.0]).bins_used AS hosts;
 ```
-<!-- /family:multidim -->
 
 ## Sizes and limits
 

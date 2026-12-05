@@ -3,20 +3,23 @@ name: anofox-optimize-solve
 description: >
   Running anofox_optimize solvers over tables in DuckDB: the `*_by` table
   macros (`opt_pack_by`, `opt_wave_by`, `opt_knapsack_by`, `opt_sequence_by`,
-  `opt_schedule_by`, `opt_assortment_by`, `opt_portfolio_by`) that take a table and column names and return one row
+  `opt_schedule_by`, `opt_assortment_by`, `opt_portfolio_by`, `opt_mckp_by`,
+  `opt_lotsize_by`, `opt_transport_by`, `opt_knapsack_md_by`,
+  `opt_pack_vector_by`) that take a table and column names and return one row
   per item or job, per group (warehouse, machine, store) and per algorithm;
   the scalar solvers for inline SQL; choosing `best_of` or named members via
   `algorithms :=`; and joining the decision back to the source rows. Use when
   the user wants a packing, wave plan, selection, run order, schedule,
-  assortment or portfolio computed from a table, for many groups at once, or
+  assortment, portfolio, budget choice, production plan, allocation or
+  multi-capacity packing computed from a table, for many groups at once, or
   for several algorithms side by side.
-version: 2026.11.23
+version: 2026.12.05
 user-invocable: false
 ---
 
 # Anofox Optimize — Solve Over Your Tables
 
-**Extension:** `anofox_optimize` v2026.11.23 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.05 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 Two ways to run a family:
 
@@ -178,7 +181,6 @@ SELECT count(DISTINCT bin) AS bins
 FROM opt_pack_by('(SELECT * FROM items WHERE warehouse_id = 1)', 'item_id', 'size', 1000.0);
 ```
 
-<!-- family:mckp -->
 ### One lever per warehouse under a cash and a headcount budget
 
 `cost_col` is one column, or a list of columns, one per budget; `budget` is a
@@ -200,9 +202,7 @@ single cost column:
 SELECT sum(value) FILTER (WHERE selected) AS lift, any_value(guarantee) AS guarantee
 FROM opt_mckp_by('spend_levels', 'region', 'level', 'lift', 'spend', budget := 100);
 ```
-<!-- /family:mckp -->
 
-<!-- family:lotsize -->
 ### A production plan against a short oven day
 
 ```sql
@@ -222,9 +222,7 @@ with `scenario_col := 'scenario'`: the plan's production is shared, its
 inventory and backlog come per scenario, and the cost is the mean. The plan is
 optimal for those scenarios, not for the distribution, so use enough of them,
 and allow a backlog cost unless every scenario must be met on time.
-<!-- /family:lotsize -->
 
-<!-- family:transport -->
 ### Allocation under a shortage: three tables, one objective
 
 `opt_transport_by(supply_data, demand_data, lanes_data, objective :=, single_source :=, algorithms :=)`
@@ -240,9 +238,7 @@ WHERE flow > 0 ORDER BY row_order;
 
 `single_source := true` with `algorithms := ['lp']` returns rows with NULL
 `flow` and `guarantee = 'refused'`: use `mip` or `best_of`.
-<!-- /family:transport -->
 
-<!-- family:multidim -->
 ### Several capacities: VM placement and truck loading
 
 ```sql
@@ -262,7 +258,6 @@ ORDER BY row_order;
 `opt_pack_vector_objectives_by` and `opt_knapsack_md_by` take the same
 arguments. `exact` refuses above its limit (40 items for packing, 100 for the
 knapsack) with every other field NULL; `best_of` then answers heuristically.
-<!-- /family:multidim -->
 
 ## Joining the decision back to your rows
 

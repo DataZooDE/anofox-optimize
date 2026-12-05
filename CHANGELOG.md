@@ -1,6 +1,67 @@
 # Changelog
 
-## Unreleased
+## v2026.12.05
+
+A breaking release: an LP/MIP backend behind fixed problem templates, a checkable claim on every result, explicit
+economic assumptions, and five new families (#37–#43). Producers implement contract 2.
+
+### Breaking
+
+- **Every result carries a certificate (#38).** Every scalar result STRUCT gains `guarantee, bound, gap` as its
+  last three fields; every `_by` long form gains the same three columns right before `row_order`; every
+  `_objectives_by` summary gains the metrics `bound`, `gap` and `proven_optimal`. `guarantee` is `'exact'`,
+  `'feasible'`, `'heuristic'` or `'refused'`; `bound` is a proven bound on the objective each description names.
+- **Producers are tagged `anofox.contract = '2'`.** The shared `anofox_contract_version()` still returns `'1'`.
+- **The knapsack fallback is no longer silent.** `knapsack_best_of` (and its alias `knapsack_exact`) reports
+  `'exact'` only when its dynamic program ran on exact units; past its limits it returns its greedy answer
+  labelled `'heuristic'`, with the Dantzig bound.
+- **One assortment family (#39).** Every `assortment_*` member takes a required fifth argument
+  `demand_on_delist`: `'cannibalize'` or `'recapture'` (`'cannibalise'` is an error that names `'cannibalize'`).
+  `assortment_by` and `assortment_objectives_by` require `demand_on_delist :=`. The value is echoed in the result
+  (`demand_on_delist` field after `captured_margin`) and in the long form (column after `listed`).
+- **`assortment_recapture_*` is removed** (4 scalars and 2 producers, each under both names): use
+  `demand_on_delist := 'recapture'`. Guide 02 has a migration table.
+- **`sequence_by` and `sequence_objectives_by` refuse data with a `due`, `due_date` or `deadline` column** (any
+  case) and point to `schedule_by`; `ignore_due := true` overrides. The scalar `sequence_*` members are unchanged.
+
+### Added
+
+- **HiGHS LP/MIP backend (#37)**, v1.16.1 (MIT), pinned as `third_party/highs` and compiled into the extension on
+  every platform, DuckDB-Wasm included: no shared library, no dlopen, hidden symbols. Families build fixed
+  templates; users never write constraints. Every row belongs to a named constraint group, and an infeasible
+  model returns `status = 'infeasible'`, no plan, and the group that cannot be met (`'capacity[oven,p3]'`,
+  `'budget[1]'`). Solves are single-threaded with a fixed seed. Settings: `anofox_optimize_time_limit` (seconds,
+  default 10, 5 on DuckDB-Wasm) and `anofox_optimize_mip_gap` (default 0). An answer cut off by the time limit is
+  `'feasible'` and may differ between machines.
+- **`mckp_*` (#40):** one option per unit under one or more budgets (`greedy_incremental` weak, `lp_rounding`,
+  `exact`, `best_of`), with LP-relaxation shadow prices per budget; `mckp_by` / `mckp_objectives_by`, output
+  schema `choice`.
+- **`lotsize_*` (#41), all three phases:** capacitated lot sizing over items, periods and resources with setup
+  costs and times, minimum lots, lot multiples and backlog (`lot_for_lot` weak, `silver_meal_capacitated`,
+  `exact`, `best_of`); a bill of materials with dependent demand inside the model (anofox-similarity's
+  `parent_material_id, child_material_id, quantity_per` shape; a cyclic BOM is an error); two-stage sample
+  average approximation over demand scenarios, optimal for the sample given. `lotsize_by` / `lotsize_objectives_by`,
+  output schema `plan`. A missing capacity is an error, never 0.
+- **`transport_*` (#42):** allocate scarce supply to customers over lanes, with `objective := 'min_cost' |
+  'max_priority_fill' | 'fair_share'` and optional `single_source` (`proportional`, `priority_fill` weak, `lp`,
+  `mip`, `best_of`), shadow prices per source; `transport_by` / `transport_objectives_by`, output schema `flow`.
+- **`knapsack_md_*` and `pack_vector_*` (#43):** selection and bin packing under several capacities at once
+  (weight and volume, CPU and RAM), feasible in every dimension by the ordered sum; `exact` members are MIPs and
+  refuse above 100 items (knapsack) and 40 items (packing). Producers take one row per item and dimension.
+- **`anofox.requires` and `anofox.assumes` tags** on every producer and scalar member: what a family needs of its
+  input and the economic assumption it makes.
+- **A realistic end-to-end use case per issue**, each with synthetic data, an optimum proven independently in SQL
+  (enumeration, DP, construction, MODI potentials) and a weak member measurably worse:
+  `test/sql/usecase_{guarantee,assortment,mckp,lotsize,transport,vector}.test`.
+- `make check-linkage` (`scripts/check_linkage.py`): fails when the built extension needs a shared library
+  beyond the platform runtime. OpenSSL (telemetry) is linked statically on every native build.
+
+### Changed
+
+- `scripts/visualization_pickup.py` expects contract 2 and the new producers; the `choice`, `flow` and `plan`
+  schemas are checked for discovery only until anofox-visualization plots them.
+- The skills, the guides (new `docs/guides/families/`) and the README cover the new families, the certificate
+  and the guards.
 
 ### Fixed
 

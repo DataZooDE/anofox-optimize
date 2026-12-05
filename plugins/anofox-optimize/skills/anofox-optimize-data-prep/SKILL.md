@@ -7,16 +7,18 @@ description: >
   `opt_matrix_from_triples`, the (n+1)×(n+1) scheduling setup matrix with its
   virtual start, substitution and covariance matrices, pairs tables for the
   `*_by` long forms, per-group (per warehouse / per machine) instances, types
-  and the inputs that are rejected. Use when preparing changeover, setup,
-  substitution or covariance data, when results come back attached to the
-  wrong rows, or when a solver raises about matrix size, ids or values.
-version: 2026.11.23
+  the multi-table inputs of lot sizing (demand, items, usage, capacity, BOM,
+  scenarios) and allocation (supply, demand, lanes), and the inputs that are
+  rejected. Use when preparing changeover, setup, substitution or covariance
+  data, when results come back attached to the wrong rows, or when a solver
+  raises about matrix size, ids or values.
+version: 2026.12.05
 user-invocable: false
 ---
 
 # Anofox Optimize — Data Prep
 
-**Extension:** `anofox_optimize` v2026.11.23 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.05 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 The solvers are scalar functions over lists: they know positions, not your
 keys. Every mistake worth worrying about happens at the boundary between rows
@@ -167,7 +169,6 @@ FROM schedule_setups;
 SELECT count(*) FILTER (WHERE from_id IS NULL) AS first_job_setups FROM my_changeovers;
 ```
 
-<!-- family:mckp -->
 ### `mckp_by`: one row per option
 
 `opt_mckp_by(data, unit_col, option_col, value_col, cost_col, budget := …)`
@@ -182,9 +183,7 @@ finite; add a `none` row (value 0, costs 0) for every unit that may do nothing.
 SELECT count(*) AS warehouses_without_none
 FROM (SELECT warehouse FROM levers GROUP BY warehouse HAVING count(*) FILTER (WHERE lever = 'none') = 0);
 ```
-<!-- /family:mckp -->
 
-<!-- family:lotsize -->
 ### Lot sizing tables — `lotsize_by`
 
 `opt_lotsize_by(demand_data, items_data, usage_data, capacity_data [, bom_data, scenario_col, backlog_cost, algorithms])`
@@ -207,9 +206,7 @@ SELECT u.resource, d.period FROM (SELECT DISTINCT resource FROM lot_usage) u
 CROSS JOIN (SELECT DISTINCT period FROM lot_demand) d
 ANTI JOIN lot_capacity c ON c.resource = u.resource AND c.period = d.period;
 ```
-<!-- /family:lotsize -->
 
-<!-- family:transport -->
 ### Allocation (`transport_by`): ids, not pairs
 
 `opt_transport_by` takes three tables with fixed column names —
@@ -227,9 +224,7 @@ FROM opt_transport_by('(SELECT source, qty FROM brake_plants)',
                       '(SELECT sink, qty, 1.0 AS priority FROM brake_customers)',
                       'brake_freight');
 ```
-<!-- /family:transport -->
 
-<!-- family:multidim -->
 ### Several dimensions: one row per item and dimension
 
 `opt_knapsack_md_by` and `opt_pack_vector_by` take long-form data — one row per
@@ -247,7 +242,6 @@ missing row, a dimension absent from the capacity table, a repeated
 (item, dimension) and — for the knapsack — a value that differs between an
 item's rows each raise. Dimensions are ordered by `dim`, so the scalar's lists
 are `[item][dim]` in that order.
-<!-- /family:multidim -->
 
 ## Types
 

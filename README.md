@@ -7,8 +7,10 @@
 
 **Combinatorial decision algorithms as DuckDB functions.** Pack containers,
 choose an assortment, sequence a machine, allocate a portfolio — in SQL,
-against the tables the data already lives in. No solver process, no external
-service, no modelling language.
+plan lot sizes against capacity, allocate scarce supply — in SQL, against the
+tables the data already lives in. No solver process, no external service, no
+modelling language: the LP/MIP solver ([HiGHS](https://highs.dev)) behind the
+fixed problem templates is compiled into the extension, DuckDB-Wasm included.
 
 > **Built for AI pair-programming.** anofox-optimize ships an installable
 > **Claude Code plugin**: five skills that take an assistant from a business
@@ -29,7 +31,7 @@ FROM cartons;
 
 ## What it does
 
-Eight families, each solving one decision shape. Every member of a family
+Thirteen families, each solving one decision shape. Every member of a family
 shares an identical signature, so swapping one identifier swaps the algorithm
 and nothing else.
 
@@ -42,6 +44,11 @@ and nothing else.
 | `schedule_*` | order jobs against due dates with setups | `opt_schedule_best_of` |
 | `assortment_*` | choose what to stock when products interact | `opt_assortment_best_of` |
 | `portfolio_*` | choose assets and weights under a holding limit | `opt_portfolio_best_of` |
+| `mckp_*` | one option per unit under shared budgets | `opt_mckp_best_of` |
+| `lotsize_*` | production quantities per item and period under capacity, with setups, BOM, demand scenarios | `opt_lotsize_best_of` |
+| `transport_*` | allocate scarce supply to customers over lanes | `opt_transport_best_of` |
+| `knapsack_md_*` | pick a subset under several capacities at once | `opt_knapsack_md_best_of` |
+| `pack_vector_*` | fit items into fewest containers, several capacities each | `opt_pack_vector_best_of` |
 | `matrix_from_triples` | build a matrix from `(from, to, value)` rows | — |
 
 Every function has a short `opt_` alias: `anofox_optimize_pack_best_of` and
@@ -77,8 +84,10 @@ Every answer says what it proves. Each scalar result STRUCT ends with three
 fields, and every `_by` long form carries them as columns right before
 `row_order`:
 
-- **`guarantee`**: `'exact'` (proven optimal, gap 0) or `'heuristic'` (valid,
-  optimality not proven);
+- **`guarantee`**: `'exact'` (proven optimal, gap 0), `'feasible'` (valid,
+  with a proven bound and a gap: a solver stopped at its time or gap limit),
+  `'heuristic'` (valid, optimality not proven) or `'refused'` (the instance
+  is outside the member's documented limits; every other field is NULL);
 - **`bound`**: a proven bound on the family's primary objective, which each
   description names (a lower bound when minimizing, an upper bound when
   maximizing), NULL when none is known;
@@ -97,6 +106,15 @@ cheapest-setup bounds for sequencing and scheduling, Dantzig for knapsack), and
 one that meets its bound is reported `'exact'`. Those bounds are weak on hard
 instances, so a large gap may be the bound's fault rather than the answer's.
 Assortment and portfolio compute no bound: always `'heuristic'`, bound NULL.
+
+`mckp_*`, `lotsize_*`, `transport_*` and the `exact` members of `knapsack_md_*`
+and `pack_vector_*` solve a fixed LP/MIP model with HiGHS. Users never write
+constraints; when the model is infeasible the result says so
+(`status = 'infeasible'`, no plan) and names the constraint group that cannot
+be met, such as `'capacity[oven,p3]'` or `'budget[1]'`. Two settings control
+the solver: `SET anofox_optimize_time_limit = 10` (seconds; 5 on DuckDB-Wasm)
+and `SET anofox_optimize_mip_gap = 0`. An answer cut off by the time limit is
+`'feasible'` and may differ between machines.
 
 Each family also ships a deliberately **weak** member (`pack_next_fit`,
 `portfolio_top_return`, `assortment_top_margin`, `sequence_as_given`). You
