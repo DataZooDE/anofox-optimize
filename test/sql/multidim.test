@@ -1,0 +1,371 @@
+# name: test/sql/multidim.test
+# description: multi-dimensional knapsack (knapsack_md_*) and vector packing (pack_vector_*), #43
+# group: [anofox_optimize]
+
+require anofox_optimize
+
+# ── vector packing: small instances ─────────────────────────────────────────
+
+# Two dimensions: [6,1] and [1,6] share a bin, [5,5] cannot join either.
+query II
+SELECT r.bins_used, r.assignment FROM (SELECT opt_pack_vector_first_fit_decreasing([[6, 1], [1, 6], [5, 5]], [7, 7]) AS r);
+----
+2	[1, 1, 2]
+
+# loads is [bin][dimension], each summed in item order.
+query I
+SELECT opt_pack_vector_best_of([[6, 1], [1, 6], [5, 5]], [7, 7]).loads;
+----
+[[7.0, 7.0], [5.0, 5.0]]
+
+# The empty instance uses 0 bins and is trivially optimal.
+query IIII
+SELECT r.bins_used, r.assignment, r.guarantee, r.bound FROM (SELECT opt_pack_vector_next_fit([]::DOUBLE[][], [1.0]) AS r);
+----
+0	[]	exact	0.0
+
+# The double rule: 0.1 + 0.2 + 0.3 is 0.6000000000000001 in item order, over
+# a capacity of 0.6, so no member may put all three in one bin -- not even the
+# MIP, whose tolerance would.
+query IIII
+SELECT opt_pack_vector_next_fit([[0.1, 1], [0.2, 1], [0.3, 1]], [0.6, 3]).bins_used,
+       opt_pack_vector_first_fit_decreasing([[0.1, 1], [0.2, 1], [0.3, 1]], [0.6, 3]).bins_used,
+       opt_pack_vector_exact([[0.1, 1], [0.2, 1], [0.3, 1]], [0.6, 3]).bins_used,
+       opt_pack_vector_best_of([[0.1, 1], [0.2, 1], [0.3, 1]], [0.6, 3]).bins_used;
+----
+2	2	2	2
+
+# ... and none may claim more than it proved: the L1 bound there is 1.
+query II
+SELECT r.guarantee, r.bound FROM (SELECT opt_pack_vector_exact([[0.1, 1], [0.2, 1], [0.3, 1]], [0.6, 3]) AS r);
+----
+heuristic	1.0
+
+# Spread on a small instance: next_fit needs 4 bins, first_fit_decreasing and exact 2.
+query III
+SELECT opt_pack_vector_next_fit([[6, 1], [5, 5], [1, 6], [4, 4], [3, 3]], [10, 10]).bins_used,
+       opt_pack_vector_first_fit_decreasing([[6, 1], [5, 5], [1, 6], [4, 4], [3, 3]], [10, 10]).bins_used,
+       opt_pack_vector_exact([[6, 1], [5, 5], [1, 6], [4, 4], [3, 3]], [10, 10]).bins_used;
+----
+4	2	2
+
+# exact refuses above 40 items; 40 is answered.
+query II
+SELECT opt_pack_vector_exact(list([1, 1]::DOUBLE[]) , [100.0, 100.0]).guarantee,
+       opt_pack_vector_exact(list([1, 1]::DOUBLE[]) , [100.0, 100.0]).bins_used
+FROM range(41);
+----
+refused	NULL
+
+query II
+SELECT opt_pack_vector_exact(list([1, 1]::DOUBLE[]) , [100.0, 100.0]).guarantee,
+       opt_pack_vector_exact(list([1, 1]::DOUBLE[]) , [100.0, 100.0]).bins_used
+FROM range(40);
+----
+exact	1
+
+# ── vector packing: validation ──────────────────────────────────────────────
+
+statement error
+SELECT opt_pack_vector_next_fit([[11, 1]], [10, 10]);
+----
+exceeds capacity
+
+statement error
+SELECT opt_pack_vector_next_fit([[1, 1]], [10, 0]);
+----
+capacity must be finite and > 0
+
+statement error
+SELECT opt_pack_vector_next_fit([[1, 1]], [10, 'inf'::DOUBLE]);
+----
+capacity must be finite and > 0
+
+statement error
+SELECT opt_pack_vector_next_fit([[1, -1]], [10, 10]);
+----
+must be >= 0
+
+statement error
+SELECT opt_pack_vector_first_fit_decreasing([[1, 'nan'::DOUBLE]], [10, 10]);
+----
+must be finite
+
+statement error
+SELECT opt_pack_vector_best_of([[1, NULL]], [10, 10]);
+----
+NULL
+
+statement error
+SELECT opt_pack_vector_best_of([[1, 2], NULL], [10, 10]);
+----
+NULL
+
+statement error
+SELECT opt_pack_vector_exact([[1, 2, 3]], [10, 10]);
+----
+2 dimensions
+
+statement error
+SELECT opt_pack_vector_exact([[1]], []::DOUBLE[]);
+----
+at least one dimension
+
+statement error
+SELECT opt_pack_vector_exact([[1]], [NULL::DOUBLE]);
+----
+capacity must not contain NULL
+
+# A NULL argument is a NULL result, as for every scalar family.
+query II
+SELECT opt_pack_vector_next_fit(NULL, [1.0]) IS NULL, opt_pack_vector_best_of([[1.0]], NULL) IS NULL;
+----
+true	true
+
+# ── multi-dimensional knapsack: small instances ─────────────────────────────
+
+# Three items, two dimensions: [5,1] and [1,5] together beat the single [4,4].
+query III
+SELECT r.selected, r.total_value, r.total_weight FROM (SELECT opt_knapsack_md_exact([6, 6, 10], [[5, 1], [1, 5], [4, 4]], [6, 6]) AS r);
+----
+[true, true, false]	12.0	[6.0, 6.0]
+
+# greedy_dominant takes [4,4] first (10 / (4/6) = 15 beats 6 / (5/6) = 7.2) and is stuck at 10.
+query II
+SELECT opt_knapsack_md_greedy_dominant([6, 6, 10], [[5, 1], [1, 5], [4, 4]], [6, 6]).total_value,
+       opt_knapsack_md_best_of([6, 6, 10], [[5, 1], [1, 5], [4, 4]], [6, 6]).total_value;
+----
+10.0	12.0
+
+# The double rule again: three items of 0.1, 0.2, 0.3 in a capacity of 0.6
+# cannot all be taken (their item-order sum is 0.6000000000000001).
+query IIII
+SELECT opt_knapsack_md_greedy_dominant([1, 1, 1], [[0.1], [0.2], [0.3]], [0.6]).total_value,
+       opt_knapsack_md_greedy_surrogate([1, 1, 1], [[0.1], [0.2], [0.3]], [0.6]).total_value,
+       opt_knapsack_md_exact([1, 1, 1], [[0.1], [0.2], [0.3]], [0.6]).total_value,
+       opt_knapsack_md_best_of([1, 1, 1], [[0.1], [0.2], [0.3]], [0.6]).total_value;
+----
+2.0	2.0	2.0	2.0
+
+# A non-positive value is never worth taking.
+query II
+SELECT opt_knapsack_md_greedy_dominant([-1, 0, 2], [[0], [0], [1]], [5]).selected,
+       opt_knapsack_md_exact([-1, 0, 2], [[0], [0], [1]], [5]).total_value;
+----
+[false, false, true]	2.0
+
+# An item heavier than a capacity in any dimension is never taken; a zero capacity is allowed.
+query II
+SELECT opt_knapsack_md_best_of([5, 1], [[1, 1], [0, 3]], [0, 2]).selected,
+       opt_knapsack_md_best_of([5, 1], [[1, 1], [0, 3]], [0, 2]).total_value;
+----
+[false, false]	0.0
+
+# exact refuses above 100 items; best_of then answers without it.
+query III
+SELECT opt_knapsack_md_exact(list(1.0), list([1.0]), [10.0]).guarantee,
+       opt_knapsack_md_exact(list(1.0), list([1.0]), [10.0]).total_value IS NULL,
+       opt_knapsack_md_best_of(list(1.0), list([1.0]), [10.0]).total_value
+FROM range(101);
+----
+refused	true	10.0
+
+# ── multi-dimensional knapsack: validation ──────────────────────────────────
+
+statement error
+SELECT opt_knapsack_md_exact([1, 2], [[1, 1]], [5, 5]);
+----
+same length
+
+statement error
+SELECT opt_knapsack_md_exact([1], [[1, 1, 1]], [5, 5]);
+----
+2 dimensions
+
+statement error
+SELECT opt_knapsack_md_greedy_dominant([1], [[1, -1]], [5, 5]);
+----
+must be >= 0
+
+statement error
+SELECT opt_knapsack_md_greedy_dominant([1], [[1, 'inf'::DOUBLE]], [5, 5]);
+----
+must be finite
+
+statement error
+SELECT opt_knapsack_md_greedy_dominant(['nan'::DOUBLE], [[1, 1]], [5, 5]);
+----
+must be finite
+
+statement error
+SELECT opt_knapsack_md_greedy_surrogate([NULL::DOUBLE], [[1, 1]], [5, 5]);
+----
+NULL
+
+statement error
+SELECT opt_knapsack_md_greedy_surrogate([1], [[1, 1]], [5, -5]);
+----
+capacity must be finite and >= 0
+
+statement error
+SELECT opt_knapsack_md_best_of([1], [[]::DOUBLE[]], []::DOUBLE[]);
+----
+at least one dimension
+
+query I
+SELECT opt_knapsack_md_best_of(NULL, [[1.0]], [1.0]) IS NULL;
+----
+true
+
+# ── aliases, descriptions, tags ─────────────────────────────────────────────
+
+query I
+SELECT count(DISTINCT function_name) FROM duckdb_functions()
+WHERE regexp_matches(function_name, '^(anofox_optimize|opt)_(knapsack_md|pack_vector)_')
+  AND coalesce(description, '') <> '' AND tags['anofox.family'] = 'optimize';
+----
+24
+
+query I
+SELECT count(*) FROM duckdb_functions()
+WHERE regexp_matches(function_name, '^opt_(knapsack_md|pack_vector)_') AND alias_of IS NULL;
+----
+0
+
+# Both names describe the same function.
+query I
+SELECT count(*) FROM duckdb_functions() a JOIN duckdb_functions() c
+  ON c.function_name = 'anofox_optimize_' || substr(a.function_name, 5)
+WHERE regexp_matches(a.function_name, '^opt_(knapsack_md|pack_vector)_') AND a.description IS DISTINCT FROM c.description;
+----
+0
+
+query II
+SELECT opt_pack_vector_best_of([[6, 1], [1, 6], [5, 5]], [7, 7]) = anofox_optimize_pack_vector_best_of([[6, 1], [1, 6], [5, 5]], [7, 7]),
+       opt_knapsack_md_greedy_surrogate([6, 6, 10], [[5, 1], [1, 5], [4, 4]], [6, 6])
+         = anofox_optimize_knapsack_md_greedy_surrogate([6, 6, 10], [[5, 1], [1, 5], [4, 4]], [6, 6]);
+----
+true	true
+
+# The weak members say so.
+query I
+SELECT count(*) FROM duckdb_functions()
+WHERE function_name IN ('opt_pack_vector_next_fit', 'opt_knapsack_md_greedy_dominant') AND contains(description, 'weak');
+----
+2
+
+query TTT
+SELECT function_name, tags['anofox.contract'] = '1', tags['anofox.output'] FROM duckdb_functions()
+WHERE regexp_matches(function_name, '^opt_(knapsack_md|pack_vector)_.*by$')
+  AND tags['anofox.requires'] IS NOT NULL AND tags['anofox.assumes'] IS NOT NULL ORDER BY 1;
+----
+opt_knapsack_md_by	true	selection
+opt_knapsack_md_objectives_by	true	summary
+opt_pack_vector_by	true	assignment
+opt_pack_vector_objectives_by	true	summary
+
+# ── producers ───────────────────────────────────────────────────────────────
+
+statement ok
+CREATE TABLE racks AS SELECT * FROM (VALUES
+  ('a', 'r1', 'power', 6.0), ('a', 'r1', 'units', 1.0),
+  ('a', 'r2', 'power', 1.0), ('a', 'r2', 'units', 6.0),
+  ('a', 'r3', 'power', 5.0), ('a', 'r3', 'units', 5.0),
+  ('b', 'r1', 'power', 2.0), ('b', 'r1', 'units', 2.0)) t(site, item, dim, amount);
+
+statement ok
+CREATE TABLE rack_cap AS SELECT * FROM (VALUES ('power', 7.0), ('units', 7.0)) t(dim, capacity);
+
+query IIIIIIIIII
+SELECT site, model_id, bin, item, dim, size, capacity, guarantee, bound, row_order
+FROM opt_pack_vector_by('racks', 'item', 'dim', 'amount', 'rack_cap', group_col := 'site') ORDER BY row_order;
+----
+a	best_of	1	r1	power	6.0	7.0	exact	2.0	1
+a	best_of	1	r1	units	1.0	7.0	exact	2.0	2
+a	best_of	1	r2	power	1.0	7.0	exact	2.0	3
+a	best_of	1	r2	units	6.0	7.0	exact	2.0	4
+a	best_of	2	r3	power	5.0	7.0	exact	2.0	5
+a	best_of	2	r3	units	5.0	7.0	exact	2.0	6
+b	best_of	1	r1	power	2.0	7.0	exact	1.0	7
+b	best_of	1	r1	units	2.0	7.0	exact	1.0	8
+
+# The certificate columns come right before row_order.
+query I
+SELECT list(column_name)[-4:] FROM (
+  DESCRIBE SELECT * FROM opt_pack_vector_by('racks', 'item', 'dim', 'amount', 'rack_cap'));
+----
+[guarantee, bound, gap, row_order]
+
+statement error
+FROM opt_pack_vector_by('racks', 'item', 'dim', 'amount', '(SELECT ''power'' AS dim, 7.0 AS capacity)');
+----
+not in capacity_data
+
+statement error
+FROM opt_pack_vector_by('(SELECT * FROM racks WHERE NOT (item = ''r3'' AND dim = ''units''))', 'item', 'dim', 'amount', 'rack_cap');
+----
+no row for every dimension
+
+statement error
+FROM opt_pack_vector_by('(FROM racks UNION ALL SELECT ''a'', ''r1'', ''power'', 1.0)', 'item', 'dim', 'amount', 'rack_cap', group_col := 'site');
+----
+more than once
+
+statement error
+FROM opt_pack_vector_by('racks', 'item', 'dim', 'amount', '(FROM rack_cap UNION ALL SELECT ''power'', 9.0)');
+----
+more than once in capacity_data
+
+statement error
+FROM opt_pack_vector_by('racks', 'item', 'dim', 'amount', 'rack_cap', algorithms := ['nope']);
+----
+unknown algorithm
+
+statement ok
+CREATE TABLE goods AS SELECT * FROM (VALUES
+  ('x', 'kg', 6.0, 5.0), ('x', 'm3', 6.0, 1.0),
+  ('y', 'kg', 6.0, 1.0), ('y', 'm3', 6.0, 5.0),
+  ('z', 'kg', 10.0, 4.0), ('z', 'm3', 10.0, 4.0)) t(item, dim, value, amount);
+
+statement ok
+CREATE TABLE goods_cap AS SELECT * FROM (VALUES ('kg', 6.0), ('m3', 6.0)) t(dim, capacity);
+
+query IIIIIII
+SELECT model_id, item, dim, value, weight, selected, capacity
+FROM opt_knapsack_md_by('goods', 'item', 'dim', 'value', 'amount', 'goods_cap', algorithms := ['greedy_dominant', 'exact'])
+ORDER BY row_order;
+----
+exact	x	kg	6.0	5.0	true	6.0
+exact	x	m3	6.0	1.0	true	6.0
+exact	y	kg	6.0	1.0	true	6.0
+exact	y	m3	6.0	5.0	true	6.0
+exact	z	kg	10.0	4.0	false	6.0
+exact	z	m3	10.0	4.0	false	6.0
+greedy_dominant	x	kg	6.0	5.0	false	6.0
+greedy_dominant	x	m3	6.0	1.0	false	6.0
+greedy_dominant	y	kg	6.0	1.0	false	6.0
+greedy_dominant	y	m3	6.0	5.0	false	6.0
+greedy_dominant	z	kg	10.0	4.0	true	6.0
+greedy_dominant	z	m3	10.0	4.0	true	6.0
+
+query III
+SELECT model_id, metric, value FROM opt_knapsack_md_objectives_by('goods', 'item', 'dim', 'value', 'amount', 'goods_cap',
+                                                                  algorithms := ['greedy_dominant', 'exact'])
+ORDER BY row_order;
+----
+exact	bound	12.0
+exact	gap	0.0
+exact	items_selected	2.0
+exact	proven_optimal	1.0
+exact	total_value	12.0
+greedy_dominant	bound	14.0
+greedy_dominant	gap	0.4
+greedy_dominant	items_selected	1.0
+greedy_dominant	proven_optimal	0.0
+greedy_dominant	total_value	10.0
+
+statement error
+FROM opt_knapsack_md_by('(FROM goods UNION ALL SELECT ''w'', ''kg'', 1.0, 1.0 UNION ALL SELECT ''w'', ''m3'', 2.0, 1.0)',
+                        'item', 'dim', 'value', 'amount', 'goods_cap');
+----
+more than one value
