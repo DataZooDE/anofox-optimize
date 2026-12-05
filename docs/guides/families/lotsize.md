@@ -28,6 +28,15 @@ construction.
   `capacity[oven,p3]`. With it, demand may be met late at `backlog_cost` per
   unit and period, but it is cleared by the last period: demand is never
   dropped.
+- **Demand scenarios** (two-stage sample average approximation). With more
+  than one scenario, production and setups are decided before the scenario is
+  known and shared by all; inventory and backlog are each scenario's recourse;
+  the costs are the mean over the given, equally likely scenarios. `exact`'s
+  plan is optimal **for that sample**, not for the demand distribution it was
+  drawn from: a few scenarios can mislead, and the model (inventory and
+  backlog per scenario) grows with their number. The heuristics plan to the
+  largest cumulative demand of any scenario and backlog only where capacity
+  forces it, never to save holding.
 
 ## Members
 
@@ -50,6 +59,13 @@ periods, a wheel shop of 40 a period) the costs are 840 (`lot_for_lot`), 500
 enumeration of every bicycle plan with its cheapest frame and wheel plans. The
 wheels a bicycle lot draws are `dependent_demand` in the wheel's own period, so
 the wheel shop caps how many bicycles can be made at once.
+
+On the SAA case of the same file (2 items sharing a line of 60, 4 periods, 5
+demand scenarios with the same totals but different timing, backlog allowed)
+the costs are 504 (`lot_for_lot`), 444 (`silver_meal_capacitated`) and 376
+(`exact`, `best_of`), the optimum for the sample proven there by enumerating
+every pair of first-stage plans. Planning for the mean demand instead gives a
+plan that costs 330 on the mean but 390 in expectation over the five scenarios.
 
 The heuristics can fail where a plan exists (`status = 'not_found'`, guarantee
 `'heuristic'`): items planned first can take capacity a later item needs.

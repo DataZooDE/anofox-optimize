@@ -409,13 +409,15 @@ WHERE model_id = 'exact') GROUP BY item ORDER BY item;
 A	[20.0, 60.0, 0.0, 0.0]
 B	[40.0, 0.0, 40.0, 0.0]
 
-# The heuristics cover every scenario too, but nobody beats the enumerated optimum.
-query I
-SELECT count(*) FROM opt_lotsize_objectives_by('saa_demand', 'saa_items', 'saa_usage', 'saa_capacity',
-    scenario_col := 'scenario', algorithms := ['lot_for_lot', 'silver_meal_capacitated'])
-WHERE metric = 'total_cost' AND value >= 376.0;
+# The heuristics plan to the largest cumulative demand of any scenario (late only where the line forces it), and
+# set up more often (8 and 6 setups against 4): 504 and 444, against 376.
+query TTT
+SELECT model_id, value, value > 376.0 FROM opt_lotsize_objectives_by('saa_demand', 'saa_items', 'saa_usage',
+    'saa_capacity', scenario_col := 'scenario', algorithms := ['lot_for_lot', 'silver_meal_capacitated'])
+WHERE metric = 'total_cost' ORDER BY model_id;
 ----
-2
+lot_for_lot	504.0	true
+silver_meal_capacitated	444.0	true
 
 # ── every plan is feasible, in every scenario ────────────────────────────────
 # Production and setup are first-stage: one value per item and period, whatever the scenario.

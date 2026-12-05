@@ -251,6 +251,11 @@ can fail where a plan exists: `status = 'not_found'`), `opt_lotsize_exact`
 A BOM makes a parent's production draw `quantity_per` of each child in the same
 period (`dependent_demand`), inside the model; a cyclic BOM raises. On the
 bicycle (frame + 2 wheels) of `test/sql/usecase_lotsize.test`: 840, 500, 480, 480.
+More than one demand scenario makes it a two-stage sample average approximation:
+production and setups shared, inventory and backlog per scenario, the mean cost
+minimized. `exact` is then optimal for the sample of scenarios given, not for
+the distribution; planning for the mean demand cost 390 in expectation on the
+SAA fixture against the SAA plan's 376.
 
 ```sql
 SELECT r.total_cost, r.status, r.guarantee

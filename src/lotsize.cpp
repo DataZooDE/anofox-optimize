@@ -251,12 +251,6 @@ Instance Parse(const Value &demand_v, const Value &items_v, const Value &usage_v
 		}
 		in.demand.push_back(std::move(d));
 	}
-	if (in.S > 1) {
-		throw InvalidInputException("lotsize: demand has %llu scenarios; demand scenarios are not supported yet "
-		                            "(#41 phase 3). Pass one scenario.",
-		                            static_cast<uint64_t>(in.S));
-	}
-
 	for (idx_t r = 0; r < in.R; r++) {
 		if (capacity[r].IsNull()) {
 			throw InvalidInputException("lotsize: capacity row %s is NULL. A missing capacity is an error, never 0.",
@@ -1204,7 +1198,11 @@ const char *const SIGNATURE =
     "none), violated (when infeasible: the capacity row 'capacity[r<resource>,p<period>]' of the first period by "
     "which the demand cannot be met, on the resource that needs the most slack there), and guarantee, bound (on "
     "the total cost) and gap. An infeasible result has no plan, guarantee 'exact' (proven by the MIP or its LP "
-    "relaxation) and NULL bound and gap.";
+    "relaxation) and NULL bound and gap. With more than one scenario this is a two-stage sample average "
+    "approximation: production and setups are decided before the scenario is known and shared by all; inventory "
+    "and backlog are each scenario's recourse; the costs are the mean over the given, equally likely scenarios. "
+    "The plan is optimal for that sample, not for the demand distribution, and the model grows with the number of "
+    "scenarios.";
 
 void AddMember(ExtensionLoader &loader, const std::string &short_name, Member member, const std::string &text) {
 	const std::string canonical = "anofox_optimize_lotsize_" + short_name;
@@ -1494,7 +1492,8 @@ void RegisterLotsizeFunctions(ExtensionLoader &loader) {
 	          "order against the capacity earlier items left. It sets up in nearly every period, so it is a "
 	          "poor-but-valid baseline to move away from. Heuristic: it can fail where a plan exists (status "
 	          "'not_found'; 'infeasible' only when the LP relaxation proves no plan exists). bound is the LP "
-	          "relaxation, which is weak for setups.");
+	          "relaxation, which is weak for setups. With demand scenarios it plans to the largest cumulative demand of "
+	          "any scenario, so it backlogs only where capacity forces it, never to save holding.");
 	AddMember(loader, "silver_meal_capacitated", SilverMeal,
 	          "Silver-Meal lots, capacitated: a lot grows into later periods while the setup-plus-holding cost per "
 	          "period falls and the larger lot still fits the capacity left in its period; whatever overloads a "
@@ -1502,7 +1501,8 @@ void RegisterLotsizeFunctions(ExtensionLoader &loader) {
 	          "capacity the earlier items left, so an early item can take capacity a later one needed, and a "
 	          "pulled-forward lot costs an extra setup the optimum may avoid. Heuristic: it can fail where a plan "
 	          "exists (status 'not_found'; 'infeasible' only when the LP relaxation proves no plan exists). bound "
-	          "is the LP relaxation, which is weak for setups.");
+	          "is the LP relaxation, which is weak for setups. With demand scenarios it plans to the largest "
+	          "cumulative demand of any scenario, so it backlogs only where capacity forces it, never to save holding.");
 	AddMember(loader, "exact", Exact,
 	          "Mixed-integer program over the whole plan (HiGHS): the minimum total cost, proven (guarantee "
 	          "'exact'), unless anofox_optimize_time_limit stops it first: then the best plan so far with guarantee "
@@ -1510,11 +1510,13 @@ void RegisterLotsizeFunctions(ExtensionLoader &loader) {
 	          "is proven so (status 'infeasible', violated names the capacity row). LIMITS: refused above 5000 "
 	          "variables (guarantee 'refused', every other field NULL). The variables are, per item and period, "
 	          "production and setup (and a lot count with lot_multiple), plus per scenario, item and period "
-	          "inventory (and backlog with a backlog cost).");
+	          "inventory (and backlog with a backlog cost). With demand scenarios the optimum is optimal for the sample "
+	          "of scenarios given, not for the distribution they were drawn from.");
 	AddMember(loader, "best_of", BestOf,
 	          "Runs exact and both heuristics and returns the cheapest plan: exact's proven optimum within its "
 	          "5000-variable limit and time limit; above the limit the better heuristic plan, with guarantee "
-	          "'heuristic' and no proof. Never worse than a heuristic member.");
+	          "'heuristic' and no proof. Never worse than a heuristic member. With demand scenarios, optimal for the "
+	          "sample of scenarios given, not for the distribution they were drawn from.");
 	RegisterProducers(loader);
 }
 

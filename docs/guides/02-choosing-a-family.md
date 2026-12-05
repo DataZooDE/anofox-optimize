@@ -108,7 +108,9 @@ keeping the last one. See [Working With Your Tables](03-working-with-your-tables
 Demand per item and period, setup and holding costs, a capacity per resource
 and period: capacitated lot sizing. `lot_for_lot` is the weak baseline,
 `silver_meal_capacitated` the heuristic, `exact` the MIP (5000-variable limit),
-`best_of` the default. See [the lot sizing guide](families/lotsize.md).
+`best_of` the default. Optional: a BOM (dependent demand inside the model) and
+demand scenarios (a two-stage plan optimal for the sample of scenarios given).
+See [the lot sizing guide](families/lotsize.md).
 <!-- /family:lotsize -->
 
 <!-- family:transport -->
