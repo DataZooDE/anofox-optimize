@@ -168,6 +168,20 @@ SELECT count(*) FILTER (WHERE from_id IS NULL) AS first_job_setups FROM my_chang
 ```
 
 <!-- family:mckp -->
+### `mckp_by`: one row per option
+
+`opt_mckp_by(data, unit_col, option_col, value_col, cost_col, budget := …)`
+takes one row per (unit, option), and a pair may appear once per group. Wide
+cost columns are the natural shape: `cost_col := ['cash', 'heads']` with
+`budget := [90, 6]`, in the same order. Options are taken in (unit, option)
+order and their costs summed in that order. Costs must be `>= 0`, values
+finite; add a `none` row (value 0, costs 0) for every unit that may do nothing.
+
+```sql
+-- a do-nothing option for every warehouse that lacks one
+SELECT count(*) AS warehouses_without_none
+FROM (SELECT warehouse FROM levers GROUP BY warehouse HAVING count(*) FILTER (WHERE lever = 'none') = 0);
+```
 <!-- /family:mckp -->
 
 <!-- family:lotsize -->

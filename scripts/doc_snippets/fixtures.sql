@@ -111,6 +111,19 @@ SELECT * FROM (VALUES ('AAA', 'AAA', 0.040), ('BBB', 'BBB', 0.030), ('CCC', 'CCC
        AS t(from_id, to_id, value);
 
 -- family:mckp
+-- mckp: 6 warehouses x 3 levers (none, automation, extra staffing), budgets 90 cash and 6 heads;
+-- the optimum is 220 (all 729 plans enumerated in test/sql/usecase_mckp.test).
+CREATE TABLE levers AS
+SELECT u AS warehouse, ['none', 'automation', 'staffing'][o + 1] AS lever,
+       [0, 20 + (u * 13) % 17, 2 + (u * 5) % 4][o + 1]::DOUBLE AS cash,
+       [0, 0, 1 + (u * 3) % 3][o + 1]::DOUBLE AS heads,
+       [0, 30 + (u * 11) % 23, 18 + (u * 7) % 19][o + 1]::DOUBLE AS saving
+FROM range(0, 6) a(u), range(0, 3) b(o);
+-- mckp: 15 regions x 4 spend levels with an S-shaped response, one budget; optimum 264 at 100.
+CREATE TABLE spend_levels AS
+SELECT r AS region, l AS level, (l * (5 + (r * 3) % 6))::DOUBLE AS spend,
+       ((2 + (r * 7) % 9) * [0, 1, 4, 5][l + 1])::DOUBLE AS lift
+FROM range(1, 16) a(r), range(0, 4) b(l);
 -- /family:mckp
 
 -- family:lotsize

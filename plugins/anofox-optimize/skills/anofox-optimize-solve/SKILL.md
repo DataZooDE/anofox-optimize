@@ -165,6 +165,27 @@ FROM opt_pack_by('(SELECT * FROM items WHERE warehouse_id = 1)', 'item_id', 'siz
 ```
 
 <!-- family:mckp -->
+### One lever per warehouse under a cash and a headcount budget
+
+`cost_col` is one column, or a list of columns, one per budget; `budget` is a
+number or a list in the same order.
+
+```sql
+SELECT model_id, unit AS warehouse, option AS lever, value AS saving, cost
+FROM opt_mckp_by('levers', 'warehouse', 'lever', 'saving', ['cash', 'heads'], budget := [90, 6],
+                 algorithms := ['greedy_incremental', 'best_of'])
+WHERE selected
+ORDER BY row_order;
+```
+
+`greedy_incremental` saves 177 here, `best_of` 220 (proven, `guarantee =
+'exact'`). One spend level per region under one budget is the same call with a
+single cost column:
+
+```sql
+SELECT sum(value) FILTER (WHERE selected) AS lift, any_value(guarantee) AS guarantee
+FROM opt_mckp_by('spend_levels', 'region', 'level', 'lift', 'spend', budget := 100);
+```
 <!-- /family:mckp -->
 
 <!-- family:lotsize -->

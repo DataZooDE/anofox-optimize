@@ -73,6 +73,18 @@ SELECT anofox_plot(t) FROM opt_schedule_objectives_by('jobs', 'job', 'minutes', 
 ```
 
 <!-- family:mckp -->
+`opt_mckp_by` produces the `choice` schema: one row per option (unit, option,
+value, cost per budget, budget, selected, status, violated and the
+certificate). anofox-visualization has no `choice` plot yet: plot the
+summary of `opt_mckp_objectives_by`, or chart `WHERE selected` yourself.
+
+```sql
+SELECT model_id, metric, value
+FROM opt_mckp_objectives_by('levers', 'warehouse', 'lever', 'saving', ['cash', 'heads'], budget := [90, 6],
+                            algorithms := ['greedy_incremental', 'best_of'])
+WHERE metric IN ('total_value', 'bound', 'proven_optimal')
+ORDER BY row_order;
+```
 <!-- /family:mckp -->
 
 <!-- family:lotsize -->

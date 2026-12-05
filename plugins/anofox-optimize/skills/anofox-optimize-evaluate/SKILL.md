@@ -285,6 +285,26 @@ The improved `"order"` is then in positions: `today.job` where `pos = order[k]`
 is the k-th job to run.
 
 <!-- family:mckp -->
+### Checking a multiple-choice knapsack plan
+
+Every budget must fit by the **ordered** sum (options in unit, option order,
+`list_sum`), exactly one option per unit, and the weak member is the baseline:
+
+```sql
+SELECT model_id,
+       sum(value) FILTER (WHERE selected) AS saving,
+       list_sum(list(cost[1] ORDER BY unit, option) FILTER (WHERE selected)) <= 90 AS cash_fits,
+       list_sum(list(cost[2] ORDER BY unit, option) FILTER (WHERE selected)) <= 6 AS heads_fit,
+       count(*) FILTER (WHERE selected) = count(DISTINCT unit) AS one_per_unit
+FROM opt_mckp_by('levers', 'warehouse', 'lever', 'saving', ['cash', 'heads'], budget := [90, 6],
+                 algorithms := ['greedy_incremental', 'best_of'])
+GROUP BY model_id ORDER BY model_id;
+```
+
+Read `guarantee` before calling a plan optimal: a heuristic carries the LP
+relaxation as `bound`, and a MIP stopped by `anofox_optimize_time_limit` says
+`'feasible'`. `shadow_price` is the LP relaxation's dual: re-solve with the
+larger budget before promising what the extra budget buys.
 <!-- /family:mckp -->
 
 <!-- family:lotsize -->
