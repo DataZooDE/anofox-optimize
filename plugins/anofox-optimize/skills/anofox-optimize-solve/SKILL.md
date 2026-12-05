@@ -3,8 +3,7 @@ name: anofox-optimize-solve
 description: >
   Running anofox_optimize solvers over tables in DuckDB: the `*_by` table
   macros (`opt_pack_by`, `opt_wave_by`, `opt_knapsack_by`, `opt_sequence_by`,
-  `opt_schedule_by`, `opt_assortment_by`, `opt_assortment_recapture_by`,
-  `opt_portfolio_by`) that take a table and column names and return one row
+  `opt_schedule_by`, `opt_assortment_by`, `opt_portfolio_by`) that take a table and column names and return one row
   per item or job, per group (warehouse, machine, store) and per algorithm;
   the scalar solvers for inline SQL; choosing `best_of` or named members via
   `algorithms :=`; and joining the decision back to the source rows. Use when
@@ -41,7 +40,7 @@ Two ways to run a family:
    packing per warehouse, one machine per group in a schedule). Without it the
    whole table is one instance.
 4. **Ids must be unique per group** for `schedule_by`, `sequence_by`,
-   `knapsack_by`, `assortment_by`, `assortment_recapture_by`, `portfolio_by`;
+   `knapsack_by`, `assortment_by`, `portfolio_by`;
    pack and wave allow repeats, but then a result row cannot be joined back
    to one source row. Pass a unique key as the item column (a primary key or
    `row_number()`) whenever you join back. Items are taken in **id order**,
@@ -50,17 +49,26 @@ Two ways to run a family:
    `algorithms := ['exact']` still works and returns what `'best_of'` does.
 6. **The last column is always `row_order`** (1..n in the producer's own
    order). Sort by it to keep the producer's order: `ORDER BY row_order`.
-7. **Two assortment families, same arguments, opposite economics. Never pick
-   one by default.** Ask first: when a product is dropped, does its demand
-   vanish, and do listed look-alikes split sales (`opt_assortment_by`,
-   cannibalisation among the listed), or do its buyers move to the products
-   that stay (`opt_assortment_recapture_by`)? Optimizing one while the
-   business works the other way scored below a naive top-margin ranking in
-   6 of 6 live runs. More in `anofox-optimize-formulate`.
-8. **Scheduling's `best_of` does not run `exact`.** With ≤ 14 jobs per group,
+   The three before it, `guarantee, bound, gap`, are the solver's certificate
+   for that algorithm (`'exact'` only when proven optimal); report them with
+   the answer.
+7. **Assortment needs `demand_on_delist :=`, and there is no default. Never
+   pick one to get past the error.** Ask first: when a product is dropped,
+   does its demand vanish, and do listed look-alikes split sales
+   (`'cannibalize'`), or do its buyers move to the products that stay
+   (`'recapture'`)? Optimizing one while the business works the other way
+   scored below a naive top-margin ranking in 6 of 6 live runs. The value
+   comes back in a `demand_on_delist` column; the scalar members take it as
+   their fifth argument. The former `assortment_recapture_*` family is
+   `'recapture'`. More in `anofox-optimize-formulate`.
+8. **`opt_sequence_by` refuses data with a `due`, `due_date` or `deadline`
+   column** (any case) and names `opt_schedule_by`: sequencing ignores due
+   dates. Pass `ignore_due := true` only when the due dates really do not
+   matter for this run. The check reads column names, nothing more.
+9. **Scheduling's `best_of` does not run `exact`.** With ≤ 14 jobs per group,
    add `'exact'` to `algorithms` for the proven optimum; `best_of` can lose to
    it.
-9. **In the browser, use DuckDB-Wasm v2.0.0** (shell.duckdb.org). The community
+10. **In the browser, use DuckDB-Wasm v2.0.0** (shell.duckdb.org). The community
    v1.5.6 wasm build currently fails to LOAD in a v1.5.6 DuckDB-Wasm host
    (anofox-optimize#28); native installs and v2.0.0 Wasm are fine.
 
@@ -71,9 +79,9 @@ Two ways to run a family:
 | `opt_pack_by` | `data, item_col, size_col, capacity` | item: `model_id, bin, item, size, capacity` |
 | `opt_wave_by` | `data, item_col, size_col, priority_col, capacity` | order: `model_id, wave, item, size, capacity, priority` |
 | `opt_knapsack_by` | `data, item_col, value_col, weight_col, capacity` | item: `model_id, item, value, weight, selected, capacity` |
-| `opt_sequence_by` | `data, item_col, setup_data` | item in run order: `model_id, position, item, setup, cumulative_setup` |
+| `opt_sequence_by` | `data, item_col, setup_data [, ignore_due :=]` | item in run order: `model_id, position, item, setup, cumulative_setup` |
 | `opt_schedule_by` | `data, job_col, processing_col, due_col, priority_col [, setup_data :=]` | job: `model_id, resource, task, position, start, end, setup, processing, due, priority, tardiness, status` |
-| `opt_assortment_by`, `opt_assortment_recapture_by` | `data, item_col, margin_col, demand_col, substitution_data, shelf` | product: `model_id, item, margin, demand, listed` |
+| `opt_assortment_by` | `data, item_col, margin_col, demand_col, substitution_data, shelf, demand_on_delist :=` | product: `model_id, item, margin, demand, listed, demand_on_delist` |
 | `opt_portfolio_by` | `data, item_col, return_col, covariance_data, max_holdings, weight_cap` | asset: `model_id, item, expected_return, weight` |
 
 With `group_col`, the group column comes first. `item` / `task` keep your id
@@ -108,9 +116,13 @@ ORDER BY row_order;
 
 ### Run order on one line (changeovers only)
 
+`jobs` has a `due` column, so `opt_sequence_by` refuses it and points to
+`opt_schedule_by` (next section). Here only the changeovers matter, and the
+call says so:
+
 ```sql
 SELECT position, item, setup, cumulative_setup
-FROM opt_sequence_by('jobs', 'job', 'setup_costs_pairs')
+FROM opt_sequence_by('jobs', 'job', 'setup_costs_pairs', ignore_due := true)
 ORDER BY row_order;
 ```
 
@@ -129,20 +141,22 @@ ORDER BY row_order;
 
 ### Shelf assortment: pick the model first
 
-Same arguments, different economics (gotcha 7). Demand of a dropped product
-**vanishes** and listed look-alikes split sales → cannibalisation:
+Same data, different economics (gotcha 7). Demand of a dropped product
+**vanishes** and listed look-alikes split sales → `'cannibalize'`:
 
 ```sql
 SELECT item, margin, demand, listed
-FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 3)
+FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 3,
+                       demand_on_delist := 'cannibalize')
 ORDER BY row_order;
 ```
 
-Buyers of a dropped product **switch** to one that stays → recapture:
+Buyers of a dropped product **switch** to one that stays → `'recapture'`:
 
 ```sql
 SELECT item, margin, demand, listed
-FROM opt_assortment_recapture_by('products', 'sku', 'margin', 'demand', 'substitution', 3)
+FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 3,
+                       demand_on_delist := 'recapture')
 ORDER BY row_order;
 ```
 
@@ -264,6 +278,8 @@ SELECT opt_pack_next_fit(s, 1000.0).bins_used             AS next_fit,
 FROM (SELECT list(size ORDER BY item_id) AS s FROM items);
 ```
 
+Every scalar result also ends with `guarantee, bound, gap`.
+
 | Family | Scalar members | Returns |
 |---|---|---|
 | pack | `first_fit_decreasing`, `best_fit_decreasing`, `worst_fit_decreasing`, `next_fit`, `bin_completion`, `local_search`, `best_of` | `bins_used, assignment` |
@@ -271,7 +287,7 @@ FROM (SELECT list(size ORDER BY item_id) AS s FROM items);
 | knapsack | `greedy_ratio`, `greedy_value`, `best_of`, `exact` (alias of `best_of`) | `selected, total_value, total_weight` |
 | sequence | `as_given`, `nearest_neighbour`, `two_opt`, `best_of` | `"order", total_setup` |
 | schedule | `edd`, `wspt`, `atcs`, `local_search`, `exact`, `best_of` | `"order", total_weighted_tardiness, makespan` |
-| assortment, assortment_recapture | `top_margin`, `greedy_marginal`, `local_search`, `best_of` | `listed, captured_margin` |
+| assortment (fifth argument `demand_on_delist`) | `top_margin`, `greedy_marginal`, `local_search`, `best_of` | `listed, captured_margin, demand_on_delist` |
 | portfolio | `top_return`, `top_return_optimized`, `greedy_sharpe`, `best_of` | `weights, expected_return, volatility, sharpe` |
 
 Full names, for lookup: `opt_pack_first_fit_decreasing`, `opt_pack_best_fit_decreasing`,
@@ -283,9 +299,7 @@ Full names, for lookup: `opt_pack_first_fit_decreasing`, `opt_pack_best_fit_decr
 `opt_sequence_two_opt`, `opt_sequence_best_of`; `opt_schedule_edd`, `opt_schedule_wspt`,
 `opt_schedule_atcs`, `opt_schedule_local_search`, `opt_schedule_exact`, `opt_schedule_best_of`;
 `opt_assortment_top_margin`, `opt_assortment_greedy_marginal`, `opt_assortment_local_search`,
-`opt_assortment_best_of`; `opt_assortment_recapture_top_margin`,
-`opt_assortment_recapture_greedy_marginal`, `opt_assortment_recapture_local_search`,
-`opt_assortment_recapture_best_of`; `opt_portfolio_top_return`,
+`opt_assortment_best_of`; `opt_portfolio_top_return`,
 `opt_portfolio_top_return_optimized`, `opt_portfolio_greedy_sharpe`, `opt_portfolio_best_of`;
 `opt_matrix_from_triples`; `opt_version`.
 

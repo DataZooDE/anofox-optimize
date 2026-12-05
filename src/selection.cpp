@@ -1,10 +1,12 @@
 #include "selection.hpp"
 
 #include "duckdb/common/exception.hpp"
+#include "duckdb/common/string_util.hpp"
 #include "duckdb/function/scalar_function.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "duckdb/parser/parsed_data/create_scalar_function_info.hpp"
 
+#include "certificate_row.hpp"
 #include "register_alias.hpp"
 #include "duckdb_compat/list_vector.hpp"
 #include "duckdb_compat/struct_vector.hpp"
@@ -32,11 +34,11 @@ struct Assortment {
 //! An assortment objective: what a listed set is worth. Two genuinely
 //! different real decisions share this shape, and they are close to
 //! opposites, so which one a caller wants is never inferable from the
-//! inputs — the caller picks by choosing a function family.
+//! inputs — the caller names it with demand_on_delist.
 using AssortmentObjective = double (*)(const vector<double> &, const vector<double> &,
                                        const vector<double> &, idx_t, const vector<bool> &);
 
-//! CANNIBALISATION objective: each listed product earns
+//! CANNIBALIZE objective: each listed product earns
 //! margin * (base_demand - demand lost to the OTHER LISTED products).
 //! The decision is "these products steal from each other, so do not
 //! shelf near-duplicates". The quadratic term is what a separable
@@ -65,7 +67,7 @@ double CapturedMargin(const vector<double> &margin, const vector<double> &demand
 //! The decision is "we must drop products; which survivors soak up the
 //! orphaned demand most profitably".
 //!
-//! This is not a variant of the cannibalisation objective, it is close
+//! This is not a variant of the cannibalization objective, it is close
 //! to its opposite: there, listed neighbours are a liability; here, a
 //! listed product is worth MORE when the products it substitutes for are
 //! delisted. A high-margin, low-demand product can be worth listing
@@ -101,7 +103,7 @@ Assortment Score(AssortmentObjective obj, const vector<double> &margin,
 	return a;
 }
 
-//! Top-K by standalone margin*demand, ignoring cannibalisation. The
+//! Top-K by standalone margin*demand, ignoring cannibalization. The
 //! obvious rule, and the one that overstates its own result — a search
 //! needs it present to have something to beat.
 Assortment TopMargin(AssortmentObjective obj, const vector<double> &margin,
@@ -121,7 +123,7 @@ Assortment TopMargin(AssortmentObjective obj, const vector<double> &margin,
 //! Add whichever product raises TOTAL captured margin most, accounting
 //! for what it takes from the products already listed. Stops when no
 //! addition helps, even below the shelf limit — listing a pure
-//! cannibaliser loses money.
+//! cannibalizer loses money.
 Assortment GreedyMarginal(AssortmentObjective obj, const vector<double> &margin,
                           const vector<double> &demand, const vector<double> &sub, idx_t n,
                           idx_t max_listed) {
@@ -199,29 +201,35 @@ Assortment BestOfAssortment(AssortmentObjective obj, const vector<double> &margi
 	return best;
 }
 
-//! Concrete entry points. Each family binds one objective; the
-//! algorithms above are shared verbatim, so a fix to the search benefits
-//! both models and neither can silently drift from the other.
-#define ANOFOX_ASSORTMENT_BINDING(suffix, objective)                                               \
-	Assortment TopMargin##suffix(const vector<double> &m, const vector<double> &d,                 \
-	                             const vector<double> &s, idx_t n, idx_t k) {                      \
-		return TopMargin(objective, m, d, s, n, k);                                                \
-	}                                                                                              \
-	Assortment GreedyMarginal##suffix(const vector<double> &m, const vector<double> &d,            \
-	                                  const vector<double> &s, idx_t n, idx_t k) {                 \
-		return GreedyMarginal(objective, m, d, s, n, k);                                           \
-	}                                                                                              \
-	Assortment LocalSearch##suffix(const vector<double> &m, const vector<double> &d,               \
-	                               const vector<double> &s, idx_t n, idx_t k) {                    \
-		return SelectionLocalSearch(objective, m, d, s, n, k);                                     \
-	}                                                                                              \
-	Assortment BestOf##suffix(const vector<double> &m, const vector<double> &d,                    \
-	                          const vector<double> &s, idx_t n, idx_t k) {                         \
-		return BestOfAssortment(objective, m, d, s, n, k);                                         \
-	}
+//! The economics a caller names with demand_on_delist. The algorithms above
+//! are shared verbatim by both, so a fix to the search benefits both models
+//! and neither can silently drift from the other; only the objective differs.
+struct AssortmentModel {
+	const char *name;
+	AssortmentObjective objective;
+};
+constexpr AssortmentModel ASSORTMENT_MODELS[] = {{"cannibalize", CapturedMargin}, {"recapture", RecapturedMargin}};
 
-ANOFOX_ASSORTMENT_BINDING(Cannibalisation, CapturedMargin)
-ANOFOX_ASSORTMENT_BINDING(Recapture, RecapturedMargin)
+//! demand_on_delist, trimmed and case-folded; anything but the two names is an
+//! error. There is no default: the data cannot say which economics is meant.
+const AssortmentModel &ReadAssortmentModel(const string_t &raw) {
+	const auto given = raw.GetString();
+	auto key = given;
+	StringUtil::Trim(key);
+	key = StringUtil::Lower(key);
+	for (auto &m : ASSORTMENT_MODELS) {
+		if (key == m.name) {
+			return m;
+		}
+	}
+	throw InvalidInputException(
+	    "demand_on_delist must be 'cannibalize' or 'recapture', got '%s'. 'cannibalize': listed products take "
+	    "demand from each other; 'recapture': the demand of delisted products moves to the listed ones.",
+	    given);
+}
+
+using AssortmentMember = Assortment (*)(AssortmentObjective, const vector<double> &, const vector<double> &,
+                                        const vector<double> &, idx_t, idx_t);
 
 vector<double> ReadDoubles(Vector &v, idx_t count, idx_t row, const char *what, idx_t expect) {
 	UnifiedVectorFormat data;
@@ -490,10 +498,10 @@ static void AddPortfolioFunction(ExtensionLoader &loader, const string &name,
                                  Portfolio (*fn)(const vector<double> &, const vector<double> &,
                                                  idx_t, idx_t, double),
                                  const string &description, const string &example, const string &alias_of) {
-	auto return_type = LogicalType::STRUCT({{"weights", LogicalType::LIST(LogicalType::DOUBLE)},
-	                                        {"expected_return", LogicalType::DOUBLE},
-	                                        {"volatility", LogicalType::DOUBLE},
-	                                        {"sharpe", LogicalType::DOUBLE}});
+	auto return_type = StructWithCertificate({{"weights", LogicalType::LIST(LogicalType::DOUBLE)},
+	                                          {"expected_return", LogicalType::DOUBLE},
+	                                          {"volatility", LogicalType::DOUBLE},
+	                                          {"sharpe", LogicalType::DOUBLE}});
 	ScalarFunction function(
 	    duckdb_compat::FunctionName(name),
 	    {LogicalType::LIST(LogicalType::DOUBLE), LogicalType::LIST(LogicalType::DOUBLE),
@@ -562,6 +570,8 @@ static void AddPortfolioFunction(ExtensionLoader &loader, const string &name,
 				    child[offset + i] = p.weights[i];
 			    }
 			    offset += p.weights.size();
+			    // No member proves anything about Sharpe: heuristic, no bound.
+			    PutCertificate(entries, row, Certificate::Heuristic(p.sharpe));
 		    }
 		    duckdb_compat::MutableValidity(ListVector::GetEntry(w_vec)).SetAllValid(offset);
 		    ListVector::SetListSize(w_vec, offset);
@@ -582,41 +592,48 @@ static void AddPortfolioFamily(ExtensionLoader &loader, const string &short_name
 	AddPortfolioFunction(loader, "opt_" + short_name, fn, description, "opt_" + example, canonical);
 }
 
-static void AddAssortmentFunction(ExtensionLoader &loader, const string &name,
-                                  Assortment (*fn)(const vector<double> &, const vector<double> &,
-                                                   const vector<double> &, idx_t, idx_t),
+static void AddAssortmentFunction(ExtensionLoader &loader, const string &name, AssortmentMember fn,
                                   const string &description, const string &example, const string &alias_of) {
-	auto return_type = LogicalType::STRUCT({{"listed", LogicalType::LIST(LogicalType::BOOLEAN)},
-	                                        {"captured_margin", LogicalType::DOUBLE}});
+	auto return_type = StructWithCertificate({{"listed", LogicalType::LIST(LogicalType::BOOLEAN)},
+	                                          {"captured_margin", LogicalType::DOUBLE},
+	                                          {"demand_on_delist", LogicalType::VARCHAR}});
 	ScalarFunction function(
 	    duckdb_compat::FunctionName(name),
 	    {LogicalType::LIST(LogicalType::DOUBLE), LogicalType::LIST(LogicalType::DOUBLE),
-	     LogicalType::LIST(LogicalType::DOUBLE), LogicalType::BIGINT},
+	     LogicalType::LIST(LogicalType::DOUBLE), LogicalType::BIGINT, LogicalType::VARCHAR},
 	    return_type, [fn, name](DataChunk &args, ExpressionState &, Vector &result) {
 #ifdef ANOFOX_TELEMETRY_ENABLED
 		    PostHogTelemetry::Instance().RecordFunctionCall(name);
 #endif
 		    const idx_t count = args.size();
 		    result.SetVectorType(VectorType::FLAT_VECTOR);
-		    UnifiedVectorFormat k_data;
+		    UnifiedVectorFormat k_data, model_data;
 		    duckdb_compat::ToUnifiedFormat(args.data[3], count, k_data);
+		    duckdb_compat::ToUnifiedFormat(args.data[4], count, model_data);
 		    auto ks = UnifiedVectorFormat::GetData<int64_t>(k_data);
+		    auto models = UnifiedVectorFormat::GetData<string_t>(model_data);
 
 		    auto &entries = StructVector::GetEntries(result);
 		    auto &listed_vec = duckdb_compat::StructChild(entries[0]);
 		    auto listed_out = duckdb_compat::FlatData<list_entry_t>(listed_vec);
 		    auto margin_out = duckdb_compat::FlatData<double>(duckdb_compat::StructChild(entries[1]));
+		    auto &model_vec = duckdb_compat::StructChild(entries[2]);
+		    auto model_out = duckdb_compat::FlatData<string_t>(model_vec);
 		    idx_t offset = 0;
 
 		    for (idx_t row = 0; row < count; row++) {
 			    const auto ki = k_data.sel->get_index(row);
-			    if (!k_data.validity.RowIsValid(ki)) {
+			    const auto mi = model_data.sel->get_index(row);
+			    // A NULL argument gives a NULL row, as everywhere in this extension; a NULL result
+			    // cannot be mistaken for a shelf.
+			    if (!k_data.validity.RowIsValid(ki) || !model_data.validity.RowIsValid(mi)) {
 				    FlatVector::SetNull(result, row, true);
 				    listed_out[row].offset = offset;
 				    listed_out[row].length = 0;
 				    margin_out[row] = 0;
 				    continue;
 			    }
+			    const auto &model = ReadAssortmentModel(models[mi]);
 			    if (ks[ki] < 0) {
 				    throw InvalidInputException("max_listed must be >= 0, got %lld",
 				                                static_cast<long long>(ks[ki]));
@@ -635,8 +652,10 @@ static void AddAssortmentFunction(ExtensionLoader &loader, const string &name,
 			    }
 
 			    const auto a = n == 0 ? Assortment {}
-			                          : fn(margin, demand, sub, n, static_cast<idx_t>(ks[ki]));
+			                          : fn(model.objective, margin, demand, sub, n, static_cast<idx_t>(ks[ki]));
 			    margin_out[row] = a.captured_margin;
+			    FlatVector::SetNull(model_vec, row, false);
+			    model_out[row] = StringVector::AddString(model_vec, model.name);
 			    listed_out[row].offset = offset;
 			    listed_out[row].length = a.listed.size();
 			    ListVector::Reserve(listed_vec, offset + a.listed.size());
@@ -645,6 +664,8 @@ static void AddAssortmentFunction(ExtensionLoader &loader, const string &name,
 				    child[offset + i] = a.listed[i];
 			    }
 			    offset += a.listed.size();
+			    // No member enumerates: heuristic, no bound.
+			    PutCertificate(entries, row, Certificate::Heuristic(a.captured_margin));
 		    }
 		    duckdb_compat::MutableValidity(ListVector::GetEntry(listed_vec)).SetAllValid(offset);
 		    ListVector::SetListSize(listed_vec, offset);
@@ -652,13 +673,11 @@ static void AddAssortmentFunction(ExtensionLoader &loader, const string &name,
 	    });
 
 	RegisterScalarOrAlias(loader, std::move(function), description, example, alias_of,
-	                      {"margins", "base_demands", "substitution_matrix", "max_listed"},
+	                      {"margins", "base_demands", "substitution_matrix", "max_listed", "demand_on_delist"},
 	                      {"optimize", "assortment"});
 }
 
-static void AddAssortmentFamily(ExtensionLoader &loader, const string &short_name,
-                                Assortment (*fn)(const vector<double> &, const vector<double> &,
-                                                 const vector<double> &, idx_t, idx_t),
+static void AddAssortmentFamily(ExtensionLoader &loader, const string &short_name, AssortmentMember fn,
                                 const string &description, const string &example) {
 	const string canonical = "anofox_optimize_" + short_name;
 	AddAssortmentFunction(loader, canonical, fn, description, "anofox_optimize_" + example, "");
@@ -666,84 +685,58 @@ static void AddAssortmentFamily(ExtensionLoader &loader, const string &short_nam
 }
 
 void RegisterSelectionFunctions(ExtensionLoader &loader) {
-	// The two assortment families take IDENTICAL arguments and return an
-	// identical struct, but score a listed set under opposite economics.
-	// Nothing in the data says which one a caller means, so each
-	// description states its model in full rather than deferring to a
-	// shared sentence — picking the wrong family is silent and costly.
-	const string args =
+	// ONE family, two economics. The two models take identical data and are
+	// close to opposites, and nothing in the data says which one a caller
+	// means (AGENTS.md: a family must name its objective). Until #39 they were
+	// two families with identical signatures, and a live search called the
+	// wrong one in 6 of 6 runs. Now the economics is a required argument, and
+	// the description states both models in full.
+	const string shape =
+	    " MODEL: CANNIBALIZE (demand_on_delist := 'cannibalize') — each listed product earns margin * "
+	    "(base_demand minus the demand the OTHER LISTED products take from it); listing near-duplicates destroys "
+	    "value. MODEL: RECAPTURE (demand_on_delist := 'recapture') — each listed product keeps margin * "
+	    "base_demand IN FULL and additionally earns the demand handed to it by DELISTED products, valued at the "
+	    "LISTED product's own margin; a high-margin, low-demand product can be worth listing purely as a "
+	    "recapture sink. The two models disagree, and optimizing the wrong one can score below the plain "
+	    "margin*demand ranking, so demand_on_delist is required and has no default; it is matched ignoring case "
+	    "and surrounding blanks, anything else is an error, and the result echoes it."
 	    " Takes margins and base_demands (one per product) plus the substitution matrix "
 	    "flattened ROW-MAJOR — substitution[j*n+i] is the fraction of product j's demand "
-	    "that moves to product i — and a shelf limit. Returns a boolean per product and "
-	    "the resulting captured margin.";
-	const string shape =
-	    " MODEL: CANNIBALISATION — each listed product earns margin * (base_demand minus "
-	    "the demand the OTHER LISTED products take from it). Listing near-duplicates "
-	    "destroys value here. If instead you are DELISTING and want the demand of dropped "
-	    "products to flow to the survivors, use the anofox_optimize_assortment_recapture_* "
-	    "family: it answers a different question and the two disagree." +
-	    args;
-	const string rshape =
-	    " MODEL: RECAPTURE — each listed product keeps margin * base_demand IN FULL, and "
-	    "additionally earns the demand handed to it by DELISTED products, valued at the "
-	    "LISTED product's own margin. A high-margin, low-demand product can be worth "
-	    "listing purely as a recapture sink, which a margin*demand ranking never selects. "
-	    "If instead listed products erode each other, use the "
-	    "anofox_optimize_assortment_* family: it answers a different question and the two "
-	    "disagree." +
-	    args;
-	const string ex = "([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2)";
+	    "that moves to product i — a shelf limit and demand_on_delist. Returns a boolean per product, "
+	    "the captured margin under the chosen model and demand_on_delist. The result ends with guarantee, bound "
+	    "and gap: no member proves optimality or computes a bound, so guarantee is always 'heuristic' and bound "
+	    "and gap are NULL.";
+	const string ex = "([5.0,4.0],[100.0,90.0],[0.0,0.6,0.6,0.0], 2, 'cannibalize')";
 
-	AddAssortmentFamily(loader, "assortment_top_margin", TopMarginCannibalisation,
-	                    "Lists the top products by standalone margin*demand, IGNORING "
-	                    "cannibalisation. The obvious rule, and the one that overstates its "
-	                    "own result whenever listed products substitute for each other — "
-	                    "included so a search has something to beat." + shape,
+	AddAssortmentFamily(loader, "assortment_top_margin", TopMargin,
+	                    "Lists the top products by standalone margin*demand, IGNORING where demand moves: "
+	                    "under 'cannibalize' it overstates its own result whenever listed products substitute "
+	                    "for each other, under 'recapture' it never lists a small-demand product that would soak "
+	                    "up orphaned demand at a high margin. The obvious rule, included so a search has "
+	                    "something to beat." + shape,
 	                    "assortment_top_margin" + ex);
-	AddAssortmentFamily(loader, "assortment_greedy_marginal", GreedyMarginalCannibalisation,
-	                    "Lists products one at a time, each time adding whichever raises TOTAL "
-	                    "captured margin most given what it takes from the products already "
-	                    "listed. Stops early when no addition helps, even below the shelf "
-	                    "limit: listing a pure cannibaliser loses money." + shape,
+	AddAssortmentFamily(loader, "assortment_greedy_marginal", GreedyMarginal,
+	                    "Lists products one at a time, each time adding whichever raises the TOTAL captured "
+	                    "margin most under the chosen model, given the products already listed. Stops early "
+	                    "when no addition helps, even below the shelf limit." + shape,
 	                    "assortment_greedy_marginal" + ex);
-	AddAssortmentFamily(loader, "assortment_local_search", LocalSearchCannibalisation,
+	AddAssortmentFamily(loader, "assortment_local_search", SelectionLocalSearch,
 	                    "Greedy marginal, then swaps a listed product for an unlisted one "
 	                    "while that raises captured margin. Escapes the greedy ordering, at "
-	                    "O(n^2) evaluations per improving pass." + shape,
+	                    "O(n^2) evaluations per improving pass, but stops at a local optimum." + shape,
 	                    "assortment_local_search" + ex);
-	AddAssortmentFamily(loader, "assortment_best_of", BestOfCannibalisation,
-	                    "Runs every assortment algorithm in this family and returns whichever "
-	                    "captured the most margin." + shape,
+	AddAssortmentFamily(loader, "assortment_best_of", BestOfAssortment,
+	                    "Runs every assortment algorithm in this family under the chosen model and returns "
+	                    "whichever captured the most margin." + shape,
 	                    "assortment_best_of" + ex);
-
-	AddAssortmentFamily(loader, "assortment_recapture_top_margin", TopMarginRecapture,
-	                    "Lists the top products by standalone margin*base_demand, IGNORING "
-	                    "where delisted demand would go. The obvious rule, and a poor one "
-	                    "here: it never lists a small-demand product that would soak up a "
-	                    "lot of orphaned demand at a high margin. Included so a search has "
-	                    "something to beat." + rshape,
-	                    "assortment_recapture_top_margin" + ex);
-	AddAssortmentFamily(loader, "assortment_recapture_greedy_marginal", GreedyMarginalRecapture,
-	                    "Lists products one at a time, each time adding whichever raises TOTAL "
-	                    "recaptured margin most — which accounts for the demand that product "
-	                    "stops donating to others once it is listed itself. Stops early when "
-	                    "no addition helps, even below the shelf limit." + rshape,
-	                    "assortment_recapture_greedy_marginal" + ex);
-	AddAssortmentFamily(loader, "assortment_recapture_local_search", LocalSearchRecapture,
-	                    "Recapture greedy, then swaps a listed product for an unlisted one "
-	                    "while that raises recaptured margin. Escapes the greedy ordering, at "
-	                    "O(n^2) evaluations per improving pass." + rshape,
-	                    "assortment_recapture_local_search" + ex);
-	AddAssortmentFamily(loader, "assortment_recapture_best_of", BestOfRecapture,
-	                    "Runs every recapture algorithm in this family and returns whichever "
-	                    "recaptured the most margin." + rshape,
-	                    "assortment_recapture_best_of" + ex);
 
 	const string pshape =
 	    " Takes expected_returns (one per asset) and the covariance matrix flattened "
 	    "ROW-MAJOR, a maximum number of holdings, and a per-asset weight cap. Weights "
 	    "sum to 1 over the chosen assets. Returns the weight vector, expected return, "
-	    "volatility and Sharpe ratio (return/volatility).";
+	    "volatility and Sharpe ratio (return/volatility). The result ends with guarantee, bound and gap: no "
+	    "member proves optimality or computes a bound on Sharpe, so guarantee is always 'heuristic' and bound "
+	    "and gap are NULL.";
 	const string pex = "([0.12,0.10,0.10],[0.04,0.036,-0.01,0.036,0.04,-0.01,-0.01,-0.01,0.04], 2, 0.6)";
 
 	AddPortfolioFamily(loader, "portfolio_top_return", TopReturnEqualWeight,

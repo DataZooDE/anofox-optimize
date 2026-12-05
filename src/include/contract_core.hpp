@@ -26,7 +26,7 @@ namespace duckdb {
 namespace contract {
 
 //! The contract version a producer implements, as its anofox.contract tag.
-constexpr const char *PRODUCER_CONTRACT_VERSION = "1";
+constexpr const char *PRODUCER_CONTRACT_VERSION = "2";
 
 // ── query() text ─────────────────────────────────────────────────────────────
 

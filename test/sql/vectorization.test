@@ -117,7 +117,7 @@ true
 
 # assortment return shape.
 query I
-SELECT (SELECT opt_assortment_top_margin([1.0]::DOUBLE[],[1.0]::DOUBLE[],[0.0]::DOUBLE[],1)) = (SELECT opt_assortment_top_margin(x,x,z,1) FROM shape_inputs);
+SELECT (SELECT opt_assortment_top_margin([1.0]::DOUBLE[],[1.0]::DOUBLE[],[0.0]::DOUBLE[],1,'cannibalize')) = (SELECT opt_assortment_top_margin(x,x,z,1,'cannibalize') FROM shape_inputs);
 ----
 true
 

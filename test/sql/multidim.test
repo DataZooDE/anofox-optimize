@@ -255,7 +255,7 @@ WHERE function_name IN ('opt_pack_vector_next_fit', 'opt_knapsack_md_greedy_domi
 2
 
 query TTT
-SELECT function_name, tags['anofox.contract'] = '1', tags['anofox.output'] FROM duckdb_functions()
+SELECT function_name, tags['anofox.contract'] = '2', tags['anofox.output'] FROM duckdb_functions()
 WHERE regexp_matches(function_name, '^opt_(knapsack_md|pack_vector)_.*by$')
   AND tags['anofox.requires'] IS NOT NULL AND tags['anofox.assumes'] IS NOT NULL ORDER BY 1;
 ----

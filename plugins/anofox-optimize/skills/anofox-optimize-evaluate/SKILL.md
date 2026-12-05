@@ -29,13 +29,20 @@ compare against the weak member.
 
 ## Critical gotchas
 
-1. **Only two members can prove optimality, within limits.** `schedule_exact`
-   refuses above 14 jobs (exponential). `knapsack_best_of` (and its alias
-   `knapsack_exact`) is exact only where its dynamic program ran: up to 50
-   million cells and `anofox_optimize_knapsack_max_memory` (default 512MB,
-   64MB in DuckDB-Wasm), with weights in multiples of 0.0001 whose sums are
-   exact in doubles. Past the limits it **silently** returns its best greedy
-   answer and nothing in the result says so. Everything else is heuristic.
+1. **Read the certificate first.** Every result ends with `guarantee`
+   (`'exact'` or `'heuristic'`), `bound` and `gap`; long forms carry them
+   before `row_order`, summaries as the metrics `bound`, `gap` and
+   `proven_optimal`. Only two members are built to prove optimality, within
+   limits: `schedule_exact` refuses above 14 jobs (exponential);
+   `knapsack_best_of` (and its alias `knapsack_exact`) is `'exact'` only where
+   its dynamic program ran on exact units: up to 50 million cells and
+   `anofox_optimize_knapsack_max_memory` (default 512MB, 64MB in
+   DuckDB-Wasm), with weights in multiples of 0.0001 and an answer that fit in
+   doubles unrepaired. Past the limits its greedy answer comes back
+   `'heuristic'` with the Dantzig bound. A heuristic that meets its family's
+   simple bound is `'exact'` too; otherwise the gap is an upper estimate, and
+   on hard instances mostly the bound's weakness. Assortment and portfolio
+   have no bound (NULL).
 2. **Objectives are the solver's own numbers**, not recomputed. For an
    independent check, recompute from the decision (examples below).
 3. **"Fits" is the item-order sum in doubles.** Check capacity with
@@ -48,11 +55,13 @@ compare against the weak member.
    or exhaustive enumeration outranks any heuristic; a "best known" value from
    another heuristic is not a bound. Scheduling's `best_of` is one too: it
    does not run `exact` and can lose to it (55 against 47 on a 5-job instance).
-6. **Compare assortment members within one family only.** `captured_margin`
-   from `assortment_*` and from `assortment_recapture_*` measure different
-   economics; recapture's numbers run higher on the same data, so a "which
-   scored best" across the two always picks recapture. Which family applies
-   is a business question (`anofox-optimize-formulate`), not a metric.
+6. **Compare assortment members under one `demand_on_delist` only.**
+   `captured_margin` under `'cannibalize'` and under `'recapture'` measure
+   different economics; recapture's numbers run higher on the same data, so a
+   "which scored best" across the two always picks recapture. Which model
+   applies is a business question (`anofox-optimize-formulate`), not a
+   metric. The long form's `demand_on_delist` column and the scalar result's
+   field say which model a stored answer was scored under.
 7. **`as_given` in a `*_by` long form is item-id order**, because the long
    forms take items in id order. It is today's order only when the ids sort
    that way; otherwise the "savings" over it are invented. Baseline today's
@@ -62,7 +71,10 @@ compare against the weak member.
 
 Same arguments as the matching `*_by`; one row per group, algorithm and metric
 (`model_id, metric, value, conf_low, conf_high, row_order`; the confidence
-columns are NULL — these are deterministic decisions).
+columns are NULL — these are deterministic decisions). Every summary also has
+the metrics `bound` and `gap` (NULL value when no bound is known) and
+`proven_optimal` (1.0 when the guarantee is `'exact'`, else 0.0), not repeated
+in the table below.
 
 | Objectives | Metrics |
 |---|---|
@@ -71,8 +83,7 @@ columns are NULL — these are deterministic decisions).
 | `opt_knapsack_objectives_by` | `items_selected`, `total_value`, `total_weight` |
 | `opt_sequence_objectives_by` | `total_setup` |
 | `opt_schedule_objectives_by` | `late_jobs`, `makespan`, `total_weighted_tardiness` |
-| `opt_assortment_objectives_by` | `captured_margin` (cannibalisation model), `items_listed` |
-| `opt_assortment_recapture_objectives_by` | `captured_margin` (recapture model, not comparable with the row above), `items_listed` |
+| `opt_assortment_objectives_by` | `captured_margin` (under the model `demand_on_delist :=` names; not comparable across the two), `items_listed` |
 | `opt_portfolio_objectives_by` | `expected_return`, `holdings`, `sharpe`, `volatility` |
 
 ```sql
@@ -195,7 +206,8 @@ JOIN opt_schedule_objectives_by('jobs', 'job', 'minutes', 'due', 'priority',
 -- (1025 here), and the other model's number (1280) says nothing about it
 WITH shelf AS (
   SELECT item, margin, demand, listed
-  FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 3)
+  FROM opt_assortment_by('products', 'sku', 'margin', 'demand', 'substitution', 3,
+                         demand_on_delist := 'cannibalize')
 ),
 taken AS (             -- demand a listed product loses to listed look-alikes
   SELECT s.to_id AS item, sum(s.value * j.demand) AS taken
@@ -209,17 +221,18 @@ gained AS (            -- demand a listed product wins from delisted ones, at it
   JOIN shelf i ON i.item = s.to_id AND i.listed
 ),
 scores AS (
-  SELECT sum(i.margin * greatest(i.demand - coalesce(t.taken, 0), 0))      AS as_cannibalisation,
+  SELECT sum(i.margin * greatest(i.demand - coalesce(t.taken, 0), 0))      AS as_cannibalization,
          sum(i.margin * i.demand) + (SELECT coalesce(gained, 0) FROM gained) AS as_recapture
   FROM shelf i LEFT JOIN taken t USING (item)
   WHERE i.listed
 ),
 reported AS (
   SELECT value AS reported
-  FROM opt_assortment_objectives_by('products', 'sku', 'margin', 'demand', 'substitution', 3)
+  FROM opt_assortment_objectives_by('products', 'sku', 'margin', 'demand', 'substitution', 3,
+                                    demand_on_delist := 'cannibalize')
   WHERE metric = 'captured_margin'
 )
-SELECT abs(reported - as_cannibalisation) < 1e-9 AS matches_its_own_model
+SELECT abs(reported - as_cannibalization) < 1e-9 AS matches_its_own_model
 FROM reported, scores;
 ```
 
@@ -255,8 +268,8 @@ down: pallets rather than grams) if you need the proven optimum.
 
 Every family ships a poor-but-valid member on purpose: `pack_next_fit`,
 `wave_as_given`, `knapsack_greedy_value`, `sequence_as_given`,
-`schedule_edd`, `assortment_top_margin`, `assortment_recapture_top_margin`,
-`portfolio_top_return`.
+`schedule_edd`, `assortment_top_margin` (under the same `demand_on_delist`
+as the solve), `portfolio_top_return`.
 
 ```sql
 SELECT opt_pack_next_fit(sizes, cap).bins_used AS today,

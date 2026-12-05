@@ -37,7 +37,9 @@ algorithms and each becomes a `model_id` to compare.
    schedule draws each group as its own machine lane.
 4. **Keep `row_order`.** It is the last column of every producer and numbers
    the rows in the producer's own order; aggregate with
-   `list(t ORDER BY t.row_order)` when passing rows on.
+   `list(t ORDER BY t.row_order)` when passing rows on. Right before it, every
+   long form carries the certificate `guarantee, bound, gap`, one value per
+   algorithm: label a chart "proven optimal" only where `guarantee = 'exact'`.
 
 ## Schemas
 
@@ -45,7 +47,7 @@ algorithms and each becomes a `model_id` to compare.
 |---|---|---|
 | `opt_pack_by`, `opt_wave_by` | `assignment` | items stacked per bin / wave, per algorithm |
 | `opt_schedule_by` | `schedule` | a Gantt chart per algorithm: setup then processing per job, late jobs marked |
-| `opt_knapsack_by`, `opt_assortment_by`, `opt_assortment_recapture_by` | `selection` | which items were picked |
+| `opt_knapsack_by`, `opt_assortment_by` | `selection` | which items were picked (assortment adds `demand_on_delist`) |
 | `opt_sequence_by` | `sequence` | run order with cumulative setup |
 | `opt_portfolio_by` | `weights` | the weight per asset |
 | every `*_objectives_by` | `summary` | the metrics side by side per `model_id` |
@@ -143,15 +145,25 @@ ORDER BY row_order;
 ## Discovery
 
 Every function optimize registers is tagged `anofox.family = 'optimize'`; the
-producers also carry `anofox.contract` and `anofox.output = <schema>`.
-`anofox_contract_version()` returns the contract version ('1'), registered by
-whichever anofox extension loads first.
+producers also carry `anofox.contract` (the producer contract they implement,
+`'2'` since the certificate columns) and `anofox.output = <schema>`. Every
+producer and every scalar solver of its family also carries `anofox.requires`
+(what the input must look like) and `anofox.assumes` (the model it optimizes
+under); read them before trusting a plot of the answer.
+`anofox_contract_version()` returns the shared contract version ('1'),
+registered by whichever anofox extension loads first.
 
 ```sql
 SELECT function_name, tags['anofox.output'] AS output_schema
 FROM duckdb_functions()
 WHERE tags['anofox.contract'] IS NOT NULL AND function_name LIKE 'opt\_%' ESCAPE '\'
 ORDER BY function_name;
+```
+
+```sql
+SELECT tags['anofox.requires'] AS requires, tags['anofox.assumes'] AS assumes
+FROM duckdb_functions()
+WHERE function_name = 'opt_sequence_by';
 ```
 
 ```sql

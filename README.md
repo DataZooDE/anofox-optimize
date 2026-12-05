@@ -73,15 +73,30 @@ FROM shipments;
 
 ## Honesty about guarantees
 
+Every answer says what it proves. Each scalar result STRUCT ends with three
+fields, and every `_by` long form carries them as columns right before
+`row_order`:
+
+- **`guarantee`**: `'exact'` (proven optimal, gap 0) or `'heuristic'` (valid,
+  optimality not proven);
+- **`bound`**: a proven bound on the family's primary objective, which each
+  description names (a lower bound when minimizing, an upper bound when
+  maximizing), NULL when none is known;
+- **`gap`**: `|objective - bound| / max(|objective|, 1)`, NULL without a bound.
+
 `schedule_exact` returns a **proven optimum** and refuses what it cannot
-solve. `knapsack_best_of` (also callable as `knapsack_exact`, an alias)
-returns one only when its dynamic program ran, inside a cell and memory
-limit, with weights in multiples of 0.0001 whose sums are exact in doubles (a
+solve. `knapsack_best_of` (also callable as `knapsack_exact`, an alias) is
+`'exact'` only when its dynamic program ran, inside a cell and memory limit,
+on weights in multiples of 0.0001 and its answer fit in doubles as it was (a
 selection fits when its weights, summed in doubles, are within capacity, so
-0.1 + 0.2 does not fit 0.3). Past the limits it silently returns its best
-greedy answer, and nothing in the result says which case occurred; see
+0.1 + 0.2 does not fit 0.3). Past the limits it returns its best greedy
+answer labelled `'heuristic'`, with the Dantzig (LP) bound; see
 [docs/theory/02](docs/theory/02-packing-and-knapsack.md#knapsack-knapsack_).
-Everything else is heuristic and comes with no guarantee attached.
+The heuristic members carry simple bounds (the L1 bound for packing and waves,
+cheapest-setup bounds for sequencing and scheduling, Dantzig for knapsack), and
+one that meets its bound is reported `'exact'`. Those bounds are weak on hard
+instances, so a large gap may be the bound's fault rather than the answer's.
+Assortment and portfolio compute no bound: always `'heuristic'`, bound NULL.
 
 Each family also ships a deliberately **weak** member (`pack_next_fit`,
 `portfolio_top_return`, `assortment_top_margin`, `sequence_as_given`). You
@@ -91,16 +106,23 @@ need an honest baseline to know whether optimizing bought you anything, and
 Functions that would blow up refuse rather than hang: `schedule_exact` rejects
 more than 14 jobs with an error naming the heuristic to use instead.
 
-## Two ways to pick the wrong function
+## Two ways to pick the wrong function, and the guards against them
 
-Both are silent, so they are worth reading before you start:
+Both used to return a confident answer to the wrong question. Now each one
+asks you to say what you mean:
 
-- **`assortment_*` vs `assortment_recapture_*`** take identical arguments and
-  model opposite economics — products cannibalising each other, versus demand
-  flowing to survivors when you delist. Using the wrong one is worse than not
-  optimizing at all.
+- **Assortment economics.** The same shelf data can be scored two opposite
+  ways — listed products cannibalizing each other, or the demand of delisted
+  products moving to the survivors — and optimizing the wrong one is worse than
+  not optimizing at all. `assortment_*` therefore takes a required
+  `demand_on_delist`: `'cannibalize'` or `'recapture'`, as the fifth argument of
+  every member and as `demand_on_delist :=` in `assortment_by`. There is no
+  default; the value is echoed in the result. (The former
+  `assortment_recapture_*` family is now `demand_on_delist := 'recapture'`.)
 - **`sequence_*` vs `schedule_*`** both order jobs, but only `schedule_*`
-  knows about due dates.
+  knows about due dates. `sequence_by` refuses data with a `due`, `due_date`
+  or `deadline` column and points to `schedule_by`; `ignore_due := true`
+  overrides.
 
 See [Choosing a Family](docs/guides/02-choosing-a-family.md).
 
@@ -134,11 +156,14 @@ SELECT anofox_plot(t) FROM opt_schedule_objectives_by('jobs', 'job', 'minutes', 
   solvers since v2026.10.26).
 - **`row_order`** (the last column of every producer) numbers the rows 1..n in the
   producer's own order, so a consumer can keep it: `list(t ORDER BY t.row_order)`.
+- **`guarantee`, `bound`, `gap`** come right before it in every long form, the
+  solver's certificate for that algorithm; every summary reports them as the
+  metrics `bound`, `gap` and `proven_optimal`.
 - **`group_col` splits the rows into instances**, e.g. one packing per warehouse.
   In a schedule each group is a machine: one lane of the Gantt chart. The assignment
   plot does not separate groups, so plot packings and waves one group at a time
   (`WHERE site = 'w1'`).
-- `knapsack_by`, `assortment_by` and `assortment_recapture_by` plot which items
+- `knapsack_by` and `assortment_by` plot which items
   were picked (`selection`), `sequence_by` the run order with its cumulative setup
   (`sequence`), and `portfolio_by` the weights (`weights`). Their
   `*_objectives_by` plot as model comparisons.
@@ -162,7 +187,7 @@ The skills follow the work rather than the function list (the list is in
 
 | Skill | Covers |
 |---|---|
-| `anofox-optimize-formulate` | business problem → family and member; cannibalisation vs recapture; sequencing vs scheduling |
+| `anofox-optimize-formulate` | business problem → family and member; cannibalize vs recapture; sequencing vs scheduling |
 | `anofox-optimize-data-prep` | ordered lists, 1-based results, `opt_matrix_from_triples`, the (n+1)² schedule matrix, pairs tables |
 | `anofox-optimize-solve` | the `*_by` long forms per group and algorithm, scalar solvers, joining back to rows |
 | `anofox-optimize-evaluate` | `*_objectives_by`, feasibility checks, bounds, exact and weak members, tests that can fail |

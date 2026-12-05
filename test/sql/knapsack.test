@@ -133,6 +133,15 @@ FROM many_solved JOIN many_brute USING (g);
 ----
 300	300	300	300
 
+# Integer weights: the DP runs on exact units, so best_of proves every answer.
+query III
+SELECT count(*) FILTER (b.guarantee = 'exact' AND b.bound = optimum AND b.gap = 0),
+       count(*) FILTER (r.total_value < optimum AND r.guarantee <> 'heuristic'),
+       count(*) FILTER (r.bound < optimum OR gv.bound < optimum)
+FROM many_solved JOIN many_brute USING (g);
+----
+300	0	0
+
 # The fixture is not degenerate: the best greedy answer misses the optimum
 # on some instances.
 query I
@@ -149,6 +158,13 @@ query I
 SELECT opt_knapsack_exact([10.0, 6.0], [1e8, 5e7], 1e8) = opt_knapsack_best_of([10.0, 6.0], [1e8, 5e7], 1e8);
 ----
 1
+
+# ... and it says so: past the limit nothing is proven. Dantzig: 6 + half of 10.
+query TR
+SELECT opt_knapsack_best_of([10.0, 6.0], [1e8, 5e7], 1e8).guarantee,
+       opt_knapsack_best_of([10.0, 6.0], [1e8, 5e7], 1e8).bound;
+----
+heuristic	11.0
 
 query RRRR
 SELECT opt_knapsack_best_of([10.0, 6.0], [1e8, 5e7], 1e8).total_value,
@@ -390,6 +406,19 @@ FROM dec_solved JOIN dec_brute USING (g);
 ----
 10	10	136
 
+# The certificate is sound on every one of these rows (#38): an 'exact' claim
+# is the strict optimum, every bound is at least the strict optimum, and the
+# ten rows where the repaired DP answer falls short are NOT called exact.
+query IIII
+SELECT count(*) FILTER (x.guarantee = 'exact' AND x.total_value <> strict_optimum),
+       count(*) FILTER (x.bound < strict_optimum - 1e-9 OR x.bound < x.total_value),
+       count(*) FILTER (x.guarantee = 'exact') > 0,
+       count(*) FILTER (x.total_value < strict_optimum) > 0
+FROM (SELECT g, unnest([e, b, r, gv]) AS x FROM dec_solved) JOIN dec_brute USING (g)
+WHERE x.guarantee IS NOT NULL;
+----
+0	0	true	true
+
 # Weights finer than 0.0001 carry NO optimality guarantee, and these pin the
 # documented weakness. Here greedy, on the true weights, takes both
 # 0.00006s (they fit 0.00012 in doubles), although each rounds up to 1 unit
@@ -487,6 +516,12 @@ SELECT opt_knapsack_best_of([7.0, 4.0, 4.0], [5e5, 4e5, 4e5], 8e5).total_value,
        opt_knapsack_exact([7.0, 4.0, 4.0], [5e5, 4e5, 4e5], 8e5).total_value;
 ----
 7.0	7.0
+
+# The fallback is labelled: heuristic, with the Dantzig bound 7 + 4 * 3/4 = 10.
+query TRR
+SELECT r.guarantee, r.bound, r.gap FROM (SELECT opt_knapsack_best_of([7.0, 4.0, 4.0], [5e5, 4e5, 4e5], 8e5) AS r);
+----
+heuristic	10.0	0.42857142857142855
 
 # An item heavier than the capacity plays no part in the scaling: at scale 1
 # this table is a few hundred bytes, at the 10^4 scale its 123.4567 would

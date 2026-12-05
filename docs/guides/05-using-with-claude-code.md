@@ -36,7 +36,7 @@ good answer from a plausible one. The skills are cut along that workflow:
 
 | Skill | Loads when you… | Covers |
 |---|---|---|
-| `anofox-optimize-formulate` | describe a decision in business terms ("which products stay on a 5-slot shelf") | decision shape → family and member; cannibalisation vs recapture; sequencing vs scheduling; what is out of scope |
+| `anofox-optimize-formulate` | describe a decision in business terms ("which products stay on a 5-slot shelf") | decision shape → family and member; cannibalize vs recapture; sequencing vs scheduling; what is out of scope |
 | `anofox-optimize-data-prep` | prepare changeover, substitution or covariance data, or results land on the wrong rows | ordered lists, 1-based indices, `opt_matrix_from_triples`, the (n+1)² schedule matrix, pairs tables, rejected inputs |
 | `anofox-optimize-solve` | want a decision computed over a table, per group, by several algorithms | the `*_by` long forms, `algorithms :=`, `group_col :=`, scalar solvers, joining back |
 | `anofox-optimize-evaluate` | ask whether a result is any good or which algorithm to use | `*_objectives_by`, feasibility checks, bounds, the exact and the weak members, tests that can fail |
@@ -44,8 +44,9 @@ good answer from a plausible one. The skills are cut along that workflow:
 
 Try a prompt that names no function, for example *"we have to cut the shelf
 to 5 products and most of a dropped product's buyers switch to a similar one;
-which 5?"* The formulate skill should steer to `assortment_recapture_*`, the
-family whose model matches that sentence, rather than `assortment_*`.
+which 5?"* The formulate skill should steer to `assortment_*` with
+`demand_on_delist := 'recapture'`, the model that matches that sentence,
+rather than `'cannibalize'`.
 
 ## Where the skills get their facts
 

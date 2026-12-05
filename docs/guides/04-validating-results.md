@@ -79,11 +79,26 @@ FROM inputs;
 
 `schedule_best_of` does not run `schedule_exact` and can lose to it, so on
 a small instance run both. `schedule_exact` refuses beyond 14 jobs and `knapsack_best_of`'s DP is
-pseudo-polynomial (past its limits it silently falls back to greedy), so this
+pseudo-polynomial (past its limits it falls back to greedy and labels the
+answer `'heuristic'`), so this
 works on a scaled-down version of your problem.
 A heuristic that is near-optimal on small instances is not guaranteed to be
 near-optimal on large ones — but one that is *far off* on small instances
 will not improve with size.
+
+### Read the certificate the result carries
+
+Every result ends with `guarantee`, `bound` and `gap` (long forms carry them
+before `row_order`). `'exact'` is a proof; `'heuristic'` with a bound says how
+far the answer can at most be from the optimum. Check the bound below against
+it: the extension's L1 bound and your own must agree.
+
+```sql
+SELECT warehouse_id, r.bins_used, r.guarantee, r.bound, round(r.gap, 3) AS gap
+FROM (SELECT warehouse_id, opt_pack_best_of(list(size ORDER BY item_id), 1000.0) AS r
+      FROM items GROUP BY warehouse_id)
+ORDER BY warehouse_id;
+```
 
 ### Use a bound you can compute in SQL
 

@@ -19,8 +19,8 @@ to fit it, and you want a MIP solver.
 
 **Not always optimal.** Most families are heuristic. `schedule_exact` is exact
 and says so in its name; `knapsack_best_of` (alias `knapsack_exact`) is exact
-only when its dynamic program runs; everything else returns a good answer with
-no guarantee attached. The
+only when its dynamic program runs; everything else returns a good answer
+labelled `'heuristic'`, with a simple bound and gap where one is known. The
 [validation guide](../guides/04-validating-results.md) covers how to find out
 how good.
 
@@ -74,10 +74,10 @@ for it by name and accept the size limit that comes with it.
 
 The one exception is knapsack. Its dynamic program's cost is bounded by its
 table size, not exponential, so `knapsack_best_of` runs it whenever the table
-is within its limits. Over them it quietly returns the best greedy answer,
-which is **not** exact, and nothing in the result says so: keep the instance
-inside the limits, or raise `anofox_optimize_knapsack_max_memory`, if you need
-the guarantee. `knapsack_exact` is an alias of `knapsack_best_of` and behaves
+is within its limits. Over them it returns the best greedy answer, which is
+**not** exact, and says so: `guarantee` is `'heuristic'` and `bound` the
+Dantzig bound. Keep the instance inside the limits, or raise
+`anofox_optimize_knapsack_max_memory`, if you need the guarantee. `knapsack_exact` is an alias of `knapsack_best_of` and behaves
 the same. Limits and rounding:
 [Packing and Knapsack](02-packing-and-knapsack.md#knapsack-knapsack_).
 

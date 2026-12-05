@@ -6,7 +6,7 @@
 **Use this guide to:**
 - Identify your decision shape
 - Pick between members of a family
-- Avoid the two mistakes that produce confidently wrong answers
+- Avoid the two mistakes that used to produce confidently wrong answers, and read the guards that now stop them
 
 ## Identify the shape, not the domain
 
@@ -48,15 +48,20 @@ The weak members are in the library on purpose. If you are evaluating whether
 optimization is worth it at all, you need something honest to compare
 against, and "what we do today" is usually a greedy rule.
 
-## Two ways to pick wrong silently
+## Two ways to pick wrong silently — and the guards that now stop them
 
-### 1. Assortment: cannibalisation vs recapture
+Both mistakes below used to return a confident, valid-looking answer to the
+wrong question. Each now has a guard: the function refuses to guess, and the
+error tells you what to say instead.
 
-These two families take **identical arguments** and return an **identical
-struct**, but score a shelf under opposite economics. Nothing in your data
-says which one you mean.
+### 1. Assortment: what happens to the demand of a product you drop?
 
-| | `assortment_*` | `assortment_recapture_*` |
+One family, `assortment_*`, scores a shelf under two opposite economics, and
+nothing in your data says which one you mean. So you must say it: the scalar
+members take a required fifth argument and `opt_assortment_by` /
+`opt_assortment_objectives_by` a required `demand_on_delist :=`.
+
+| | `demand_on_delist := 'cannibalize'` | `demand_on_delist := 'recapture'` |
 |---|---|---|
 | Question | which products to stock when they steal from each other | which survivors soak up demand when we drop products |
 | A listed product earns | margin × (demand − what other **listed** products take) | margin × demand, **in full** |
@@ -64,13 +69,44 @@ says which one you mean.
 | Listing a near-duplicate | destroys value | is neutral |
 | A high-margin, low-demand item | rarely worth a slot | can be worth a slot purely as a recapture sink |
 
+**The guard.** There is no default. Leaving `demand_on_delist` out of
+`opt_assortment_by` is an error that names both values; the scalar members
+do not bind without it. Any other value is an error too — the British
+spelling included, and the message names `'cannibalize'`. Case and
+surrounding blanks are forgiven. The value you chose comes back in the result
+struct and in a `demand_on_delist` column of the long form, so a stored
+answer says which question it answered.
+
+```sql
+SELECT opt_assortment_best_of([5.0, 3.0, 8.0], [100.0, 120.0, 20.0],
+                              [0.0, 0.0, 0.5, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0], 2,
+                              'recapture') AS shelf;
+```
+
 Getting this backwards is worse than not optimizing. On a real 14-product
-instance, running the cannibalisation family against a recapture objective
-scored **1433** where a trivial top-margin ranking scored **1741** and the
-optimum was **3888** — it actively steered away from the answer.
+instance, optimizing cannibalization against a recapture objective scored
+**1433** where a trivial top-margin ranking scored **1741** and the optimum
+was **3888** — it actively steered away from the answer. The test
+`usecase_assortment.test` rebuilds the effect on a 12-product chilled shelf:
+the recapture-optimal shelf, judged as cannibalization, captures 508.8 against
+the top-margin ranking's 574.4 and the optimum's 789.8.
 
 Ask yourself: *when I drop a product, does its demand disappear, or move?*
-If it moves to the survivors, you want `recapture`.
+If it moves to the survivors, you want `'recapture'`.
+
+Until this release the two models were two families with identical
+signatures, which is how a search called the wrong one in 6 of 6 runs. The
+old names are gone; replace them like this:
+
+| Removed | Now |
+|---|---|
+| `opt_assortment_recapture_top_margin`, `anofox_optimize_assortment_recapture_top_margin` | `opt_assortment_top_margin(…, 'recapture')` |
+| `opt_assortment_recapture_greedy_marginal`, `anofox_optimize_assortment_recapture_greedy_marginal` | `opt_assortment_greedy_marginal(…, 'recapture')` |
+| `opt_assortment_recapture_local_search`, `anofox_optimize_assortment_recapture_local_search` | `opt_assortment_local_search(…, 'recapture')` |
+| `opt_assortment_recapture_best_of`, `anofox_optimize_assortment_recapture_best_of` | `opt_assortment_best_of(…, 'recapture')` |
+| `opt_assortment_recapture_by`, `anofox_optimize_assortment_recapture_by` | `opt_assortment_by(…, demand_on_delist := 'recapture')` |
+| `opt_assortment_recapture_objectives_by`, `anofox_optimize_assortment_recapture_objectives_by` | `opt_assortment_objectives_by(…, demand_on_delist := 'recapture')` |
+| a four-argument `opt_assortment_<member>(…)` | the same call with `'cannibalize'` as the fifth argument |
 
 ### 2. Sequencing vs scheduling
 
@@ -78,12 +114,29 @@ Both order jobs. They optimize different things.
 
 | | `sequence_*` | `schedule_*` |
 |---|---|---|
-| Minimises | total changeover cost | priority-weighted tardiness |
+| Minimizes | total changeover cost | priority-weighted tardiness |
 | Knows about due dates | no | yes |
 | Use when | changeovers dominate and everything is due "whenever" | deadlines matter |
 
 If you have due dates and use `sequence_*`, you will get a beautifully
 efficient order that misses them.
+
+**The guard.** `opt_sequence_by` and `opt_sequence_objectives_by` look at the
+columns of your data before solving. A column named `due`, `due_date` or
+`deadline`, in any case, is taken as a sign that deadlines matter, and the
+call stops with an error that names `schedule_by`. If the due dates really
+do not matter for this run — you only want the cheapest changeover order —
+say so with `ignore_due := true`:
+
+```sql
+SELECT position, item, setup
+FROM opt_sequence_by('jobs', 'job', 'setup_costs_pairs', ignore_due := true)
+ORDER BY position;
+```
+
+The guard reads column names only. It cannot see a due date stored under
+another name, and the scalar `opt_sequence_*` members, which take a bare
+matrix, have no columns to look at.
 
 ## Matrix-shaped inputs
 
