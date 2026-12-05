@@ -99,6 +99,18 @@ opt_matrix_from_triples(list(from_idx), list(to_idx), list(value), n, index_base
 `0` for ids numbered from 0. Missing cells become 0; duplicates raise rather than silently
 keeping the last one. See [Working With Your Tables](03-working-with-your-tables.md).
 
+<!-- family:mckp -->
+<!-- /family:mckp -->
+
+<!-- family:lotsize -->
+<!-- /family:lotsize -->
+
+<!-- family:transport -->
+<!-- /family:transport -->
+
+<!-- family:multidim -->
+<!-- /family:multidim -->
+
 ## Sizes and limits
 
 | Family | Practical size | Notes |

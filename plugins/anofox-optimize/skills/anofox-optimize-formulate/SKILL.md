@@ -219,6 +219,18 @@ Maximizes Sharpe with weights summing to 1 and none above the cap. Members:
 SELECT opt_portfolio_best_of([0.10, 0.08, 0.12], [0.04, 0.006, 0.01,  0.006, 0.03, 0.004,  0.01, 0.004, 0.06], 2, 0.7) AS r;
 ```
 
+<!-- family:mckp -->
+<!-- /family:mckp -->
+
+<!-- family:lotsize -->
+<!-- /family:lotsize -->
+
+<!-- family:transport -->
+<!-- /family:transport -->
+
+<!-- family:multidim -->
+<!-- /family:multidim -->
+
 ## Choosing the member
 
 | You need | Use |

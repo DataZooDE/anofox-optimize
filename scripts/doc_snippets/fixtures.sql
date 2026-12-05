@@ -109,3 +109,15 @@ SELECT * FROM (VALUES ('AAA', 'AAA', 0.040), ('BBB', 'BBB', 0.030), ('CCC', 'CCC
                       ('AAA', 'BBB', 0.006), ('AAA', 'CCC', 0.030), ('BBB', 'CCC', 0.004),
                       ('CCC', 'EEE', 0.007), ('DDD', 'EEE', 0.002))
        AS t(from_id, to_id, value);
+
+-- family:mckp
+-- /family:mckp
+
+-- family:lotsize
+-- /family:lotsize
+
+-- family:transport
+-- /family:transport
+
+-- family:multidim
+-- /family:multidim

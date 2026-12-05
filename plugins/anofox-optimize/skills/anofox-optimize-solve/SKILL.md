@@ -164,6 +164,18 @@ SELECT count(DISTINCT bin) AS bins
 FROM opt_pack_by('(SELECT * FROM items WHERE warehouse_id = 1)', 'item_id', 'size', 1000.0);
 ```
 
+<!-- family:mckp -->
+<!-- /family:mckp -->
+
+<!-- family:lotsize -->
+<!-- /family:lotsize -->
+
+<!-- family:transport -->
+<!-- /family:transport -->
+
+<!-- family:multidim -->
+<!-- /family:multidim -->
+
 ## Joining the decision back to your rows
 
 The long forms return your ids, so join on them, together with the group

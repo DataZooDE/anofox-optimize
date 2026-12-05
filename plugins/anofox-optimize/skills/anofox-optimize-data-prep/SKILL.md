@@ -167,6 +167,18 @@ FROM schedule_setups;
 SELECT count(*) FILTER (WHERE from_id IS NULL) AS first_job_setups FROM my_changeovers;
 ```
 
+<!-- family:mckp -->
+<!-- /family:mckp -->
+
+<!-- family:lotsize -->
+<!-- /family:lotsize -->
+
+<!-- family:transport -->
+<!-- /family:transport -->
+
+<!-- family:multidim -->
+<!-- /family:multidim -->
+
 ## Types
 
 Solver inputs are `DOUBLE[]`; counts and limits are `BIGINT`. Cast integer

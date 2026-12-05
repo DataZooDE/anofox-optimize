@@ -72,6 +72,18 @@ SELECT anofox_plot(t) FROM opt_schedule_objectives_by('jobs', 'job', 'minutes', 
     setup_data := 'changeovers', algorithms := ['edd', 'wspt', 'best_of']) t;
 ```
 
+<!-- family:mckp -->
+<!-- /family:mckp -->
+
+<!-- family:lotsize -->
+<!-- /family:lotsize -->
+
+<!-- family:transport -->
+<!-- /family:transport -->
+
+<!-- family:multidim -->
+<!-- /family:multidim -->
+
 ## Without the visualization extension
 
 The long forms are ordinary tables, so a text report is plain SQL:

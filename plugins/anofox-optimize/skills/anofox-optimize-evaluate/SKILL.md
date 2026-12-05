@@ -284,6 +284,18 @@ FROM m;
 The improved `"order"` is then in positions: `today.job` where `pos = order[k]`
 is the k-th job to run.
 
+<!-- family:mckp -->
+<!-- /family:mckp -->
+
+<!-- family:lotsize -->
+<!-- /family:lotsize -->
+
+<!-- family:transport -->
+<!-- /family:transport -->
+
+<!-- family:multidim -->
+<!-- /family:multidim -->
+
 ## Tests that could fail
 
 Assert against a value computed outside the library, and assert that the
