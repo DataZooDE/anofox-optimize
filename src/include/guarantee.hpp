@@ -11,6 +11,9 @@
 //                           still be shown when one is known
 //              'refused'    no answer: the instance is outside documented
 //                           limits; every other field of the result is NULL
+//   An INFEASIBLE result (status 'infeasible', no plan) uses the same field:
+//   'exact' when infeasibility is proven (by a solver or an exhaustive method),
+//   'heuristic' when only a heuristic failed to find a plan; bound/gap NULL.
 //   bound      a proven bound on the optimum of the family's PRIMARY objective
 //              (each description names it); NULL when none is known
 //   gap        |objective - bound| / max(|objective|, 1); NULL without a bound
@@ -68,6 +71,12 @@ struct Certificate {
 		c.gap = 0.0;
 		return c;
 	}
+	//! Infeasibility proven: no plan exists.
+	static Certificate ProvenInfeasible() {
+		Certificate c;
+		c.guarantee = Guarantee::EXACT;
+		return c;
+	}
 	static Certificate Refused() {
 		Certificate c;
 		c.guarantee = Guarantee::REFUSED;
@@ -85,9 +94,9 @@ struct Certificate {
 				c.gap = r.gap;
 			}
 			return c;
+		case solver::SolveStatus::INFEASIBLE:
+			return ProvenInfeasible();
 		default:
-			// INFEASIBLE has no answer to certify; REFUSED none either. The
-			// family's own status/violated fields say which.
 			return Refused();
 		}
 	}
