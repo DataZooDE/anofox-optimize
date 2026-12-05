@@ -61,16 +61,35 @@ HighsLp ToLp(const LinearTemplate &m, bool relax) {
 	lp.col_upper_.resize(m.col_upper.size());
 	std::transform(m.col_lower.begin(), m.col_lower.end(), lp.col_lower_.begin(), Clip);
 	std::transform(m.col_upper.begin(), m.col_upper.end(), lp.col_upper_.begin(), Clip);
-	lp.a_matrix_.format_ = MatrixFormat::kRowwise;
-	lp.a_matrix_.num_col_ = lp.num_col_;
-	lp.a_matrix_.num_row_ = lp.num_row_;
-	lp.a_matrix_.start_.push_back(0);
-	for (auto &row : m.rows) {
+	// Column-wise (HiGHS' native format): a row-wise matrix passed through
+	// HighsLp was trimmed as if it were column-wise when the row and column
+	// counts differ from what the trimming expects, silently dropping
+	// coefficients. Entries of one row that name the same column are summed.
+	const size_t n = m.objective.size();
+	std::vector<std::vector<std::pair<HighsInt, double>>> by_col(n);
+	for (size_t i = 0; i < m.rows.size(); i++) {
+		const auto &row = m.rows[i];
 		lp.row_lower_.push_back(Clip(row.lower));
 		lp.row_upper_.push_back(Clip(row.upper));
 		for (auto &c : row.coef) {
-			lp.a_matrix_.index_.push_back(static_cast<HighsInt>(c.first));
-			lp.a_matrix_.value_.push_back(c.second);
+			auto &col = by_col.at(static_cast<size_t>(c.first)); // a template bug, never user input
+			if (!col.empty() && col.back().first == static_cast<HighsInt>(i)) {
+				col.back().second += c.second;
+			} else {
+				col.emplace_back(static_cast<HighsInt>(i), c.second);
+			}
+		}
+	}
+	lp.a_matrix_.format_ = MatrixFormat::kColwise;
+	lp.a_matrix_.num_col_ = lp.num_col_;
+	lp.a_matrix_.num_row_ = lp.num_row_;
+	lp.a_matrix_.start_.assign(1, 0);
+	for (auto &col : by_col) {
+		for (auto &e : col) {
+			if (e.second != 0.0) {
+				lp.a_matrix_.index_.push_back(e.first);
+				lp.a_matrix_.value_.push_back(e.second);
+			}
 		}
 		lp.a_matrix_.start_.push_back(static_cast<HighsInt>(lp.a_matrix_.index_.size()));
 	}
@@ -105,6 +124,9 @@ std::string ViolatedGroup(const LinearTemplate &m, const SolveOptions &o) {
 	std::vector<std::pair<int64_t, int64_t>> slack(m.rows.size(), {-1, -1});
 	for (size_t i = 0; i < p.rows.size(); i++) {
 		auto &row = p.rows[i];
+		if (!row.can_violate) {
+			continue;
+		}
 		if (row.lower > -INF) {
 			slack[i].first = p.AddColumn(1.0, 0.0, INF, false);
 			row.coef.emplace_back(slack[i].first, 1.0); // may lift the row up to its lower bound
@@ -116,7 +138,7 @@ std::string ViolatedGroup(const LinearTemplate &m, const SolveOptions &o) {
 	}
 	Highs h;
 	Configure(h, o);
-	if (h.passModel(ToLp(p, false)) != HighsStatus::kOk || h.run() == HighsStatus::kError) {
+	if (h.passModel(ToLp(p, false)) == HighsStatus::kError || h.run() == HighsStatus::kError) {
 		return "";
 	}
 	const auto &x = h.getSolution().col_value;
@@ -156,7 +178,7 @@ std::vector<double> FixedLpDuals(const LinearTemplate &m, const std::vector<doub
 	f.integer.clear();
 	Highs h;
 	Configure(h, o);
-	if (h.passModel(ToLp(f, true)) != HighsStatus::kOk || h.run() == HighsStatus::kError ||
+	if (h.passModel(ToLp(f, true)) == HighsStatus::kError || h.run() == HighsStatus::kError ||
 	    h.getModelStatus() != HighsModelStatus::kOptimal) {
 		return {};
 	}
@@ -173,7 +195,7 @@ SolveResult Run(const LinearTemplate &m, const SolveOptions &o, bool relax) {
 	const bool mip = !relax && m.HasIntegers();
 	Highs h;
 	Configure(h, o);
-	if (h.passModel(ToLp(m, relax)) != HighsStatus::kOk) {
+	if (h.passModel(ToLp(m, relax)) == HighsStatus::kError) {
 		r.reason = "the solver rejected the generated model";
 		return r;
 	}

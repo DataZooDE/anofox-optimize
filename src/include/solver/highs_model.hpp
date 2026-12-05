@@ -29,6 +29,11 @@ struct LinearRow {
 	std::vector<std::pair<int64_t, double>> coef;     // (column, coefficient), columns 0-based
 	double lower = -INF;
 	double upper = INF;
+	// Whether an infeasible result may name this row's group. Definitional rows
+	// (inventory balance, "exactly one option per unit", flow conservation) are
+	// held hard, so the explanation points at a RESOURCE (capacity, budget,
+	// supply) that a planner can actually change.
+	bool can_violate = true;
 };
 
 struct LinearTemplate {

@@ -75,7 +75,15 @@ add_subdirectory(third_party/highs EXCLUDE_FROM_ALL)
 set(CMAKE_SYSTEM_PROCESSOR ${_ANOFOX_SAVED_PROCESSOR})
 set(BUILD_SHARED_LIBS ${_ANOFOX_SAVED_BUILD_SHARED_LIBS})
 set(BUILD_TESTING ${BUILD_TESTING_SAVED})
-set_target_properties(libhighs PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# Hidden: the extension must not export HiGHS' symbols, or two extensions that
+# both bundle a (different) HiGHS would bind each other's code at LOAD.
+# highs_extras is HiGHS' optional-feature library; with
+# BUILD_SHARED_EXTRAS_LIB OFF it is "built in" and HiGHS never dlopen()s
+# libhighs_extras.so, so it must be compiled in alongside libhighs.
+foreach(_highs_target libhighs highs_extras)
+    set_target_properties(${_highs_target} PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden
+                          C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+endforeach()
 # libhighs declares its include directories PRIVATE; HConfig.h is generated.
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/third_party/highs/highs
                     ${CMAKE_CURRENT_BINARY_DIR}/third_party/highs)
@@ -124,7 +132,7 @@ target_link_libraries(anofox_optimize_extension duckdb_static)
 target_link_libraries(anofox_optimize_loadable_extension duckdb_static)
 
 foreach(TGT anofox_optimize_extension anofox_optimize_loadable_extension)
-    target_sources(${TGT} PRIVATE $<TARGET_OBJECTS:libhighs>)
+    target_sources(${TGT} PRIVATE $<TARGET_OBJECTS:libhighs> $<TARGET_OBJECTS:highs_extras>)
     target_compile_definitions(${TGT} PRIVATE LIBHIGHS_STATIC_DEFINE)
 endforeach()
 
