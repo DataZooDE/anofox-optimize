@@ -316,3 +316,164 @@ SELECT * FROM opt_lotsize_by('bike_demand', 'bike_items', 'bike_usage', 'bike_ca
     bom_data := '(FROM bike_bom UNION ALL SELECT ''wheel'', ''bicycle'', 1.0)', algorithms := ['exact']);
 ----
 bom has a cycle
+
+# ══ 41c: two-stage stochastic lot sizing by sample average (SAA) ══════════════
+#
+# Two items share a line of 60 units a period for 4 periods, in batches of 10. Demand is uncertain: five equally
+# likely scenarios, each with the same total per item (80) but different timing. Production and setups are decided
+# now, before the scenario is known (first stage); inventory and backlog follow per scenario (recourse). Late
+# delivery costs 5 (A) and 4 (B) per unit and period, and every scenario's demand is met by period 4. The
+# objective is setups plus the MEAN recourse cost over the five scenarios: the plan is optimal for this sample of
+# scenarios, not for the distribution they were drawn from.
+
+statement ok
+CREATE TABLE saa_demand AS
+SELECT item, period, scenario, qty FROM (VALUES
+  ('A', 1, [20.0, 30.0, 10.0, 20.0]), ('A', 2, [40.0, 10.0, 10.0, 20.0]), ('A', 3, [10.0, 30.0, 30.0, 10.0]),
+  ('A', 4, [20.0, 20.0, 0.0, 40.0]), ('A', 5, [10.0, 10.0, 50.0, 10.0]),
+  ('B', 1, [30.0, 10.0, 20.0, 20.0]), ('B', 2, [10.0, 30.0, 20.0, 20.0]), ('B', 3, [20.0, 20.0, 30.0, 10.0]),
+  ('B', 4, [30.0, 20.0, 10.0, 20.0]), ('B', 5, [10.0, 20.0, 20.0, 30.0])) v(item, scenario, d),
+LATERAL (SELECT generate_subscripts(d, 1) AS period, unnest(d) AS qty);
+
+statement ok
+CREATE TABLE saa_items AS SELECT * FROM (VALUES ('A', 1.0, 50.0, 10.0, 5.0), ('B', 2.0, 50.0, 10.0, 4.0))
+  t(item, holding_cost, setup_cost, lot_multiple, backlog_cost);
+
+statement ok
+CREATE TABLE saa_usage AS SELECT * FROM (VALUES ('A', 'line', 1.0), ('B', 'line', 1.0)) t(item, resource, time_per_unit);
+
+statement ok
+CREATE TABLE saa_capacity AS SELECT 'line' AS resource, range::INTEGER AS period, 60.0 AS available FROM range(1, 5);
+
+# ── the optimum, independently: every first-stage plan ───────────────────────
+# A plan for one item is a lot of 0..60 (whole batches of 10) in each of the 4 periods: 7^4 = 2401 plans. Given a
+# plan, each scenario's recourse is fixed -- the net position after period t is the cumulative production minus
+# the cumulative demand; a positive one is held, a negative one is late -- and the plan is allowed when every
+# scenario ends with the net >= 0. A pair of plans (one per item) is allowed when both fit the line in every
+# period. The cheapest allowed pair over all 2401 x 2401 is the SAA optimum.
+
+statement ok
+CREATE TABLE saa_lists AS SELECT item, scenario, list(qty ORDER BY period) AS d FROM saa_demand GROUP BY ALL;
+
+statement ok
+CREATE TABLE saa_item_plans AS
+WITH lot AS (SELECT range::DOUBLE AS q FROM range(0, 70, 10)),
+plan AS (SELECT a.q AS x1, b.q AS x2, c.q AS x3, e.q AS x4 FROM lot a, lot b, lot c, lot e),
+net AS (
+  SELECT l.item, l.scenario, p.*,
+         x1 - d[1] AS n1, x1 + x2 - d[1] - d[2] AS n2, x1 + x2 + x3 - d[1] - d[2] - d[3] AS n3,
+         x1 + x2 + x3 + x4 - d[1] - d[2] - d[3] - d[4] AS n4
+  FROM saa_lists l, plan p)
+SELECT n.item, x1, x2, x3, x4,
+       any_value(i.setup_cost) * ((x1 > 0)::INT + (x2 > 0)::INT + (x3 > 0)::INT + (x4 > 0)::INT)
+       + avg(i.holding_cost * (greatest(n1, 0) + greatest(n2, 0) + greatest(n3, 0) + greatest(n4, 0))
+             + i.backlog_cost * (greatest(-n1, 0) + greatest(-n2, 0) + greatest(-n3, 0) + greatest(-n4, 0))) AS cost
+FROM net n JOIN saa_items i USING (item)
+GROUP BY n.item, x1, x2, x3, x4
+HAVING bool_and(n4 >= 0);
+
+statement ok
+CREATE TABLE saa_pairs AS
+SELECT a.cost + b.cost AS cost, [a.x1, a.x2, a.x3, a.x4] AS plan_a, [b.x1, b.x2, b.x3, b.x4] AS plan_b
+FROM saa_item_plans a JOIN saa_item_plans b
+  ON a.item = 'A' AND b.item = 'B' AND a.x1 + b.x1 <= 60 AND a.x2 + b.x2 <= 60 AND a.x3 + b.x3 <= 60
+ AND a.x4 + b.x4 <= 60;
+
+# 376, and unique (the next pair costs 382): A in periods 1-2, B in 1 and 3, the line full in periods 1 and 2.
+query TTT
+SELECT cost, plan_a, plan_b FROM saa_pairs ORDER BY cost LIMIT 2;
+----
+376.0	[20.0, 60.0, 0.0, 0.0]	[40.0, 0.0, 40.0, 0.0]
+382.0	[30.0, 50.0, 0.0, 0.0]	[30.0, 0.0, 50.0, 0.0]
+
+# ── every member, through the producer ───────────────────────────────────────
+
+statement ok
+CREATE TABLE saa_plan AS SELECT * FROM opt_lotsize_by('saa_demand', 'saa_items', 'saa_usage', 'saa_capacity',
+    scenario_col := 'scenario', algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of']);
+
+# exact and best_of reach the enumerated optimum and say it is proven (for this sample).
+query TTT
+SELECT model_id, value, value = 376.0 FROM opt_lotsize_objectives_by('saa_demand', 'saa_items', 'saa_usage',
+    'saa_capacity', scenario_col := 'scenario',
+    algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of'])
+WHERE metric = 'total_cost' AND model_id IN ('exact', 'best_of') ORDER BY model_id;
+----
+best_of	376.0	true
+exact	376.0	true
+
+query TT
+SELECT item, list(production ORDER BY period) FROM (SELECT DISTINCT item, period, production FROM saa_plan
+WHERE model_id = 'exact') GROUP BY item ORDER BY item;
+----
+A	[20.0, 60.0, 0.0, 0.0]
+B	[40.0, 0.0, 40.0, 0.0]
+
+# The heuristics cover every scenario too, but nobody beats the enumerated optimum.
+query I
+SELECT count(*) FROM opt_lotsize_objectives_by('saa_demand', 'saa_items', 'saa_usage', 'saa_capacity',
+    scenario_col := 'scenario', algorithms := ['lot_for_lot', 'silver_meal_capacitated'])
+WHERE metric = 'total_cost' AND value >= 376.0;
+----
+2
+
+# ── every plan is feasible, in every scenario ────────────────────────────────
+# Production and setup are first-stage: one value per item and period, whatever the scenario.
+query I
+SELECT count(*) FROM (SELECT model_id, item, period FROM saa_plan GROUP BY ALL
+  HAVING count(DISTINCT production) > 1 OR count(DISTINCT setup) > 1 OR count(*) <> 5);
+----
+0
+
+# Per scenario, the balance holds with the backlog: net = inventory - backlog accumulates production - demand,
+# and the last period's backlog is 0.
+query I
+SELECT count(*) FROM (
+  SELECT *, sum(production - demand) OVER (PARTITION BY model_id, item, scenario ORDER BY period) AS net FROM saa_plan)
+WHERE inventory - backlog <> net OR inventory < 0 OR backlog < 0 OR (period = 4 AND backlog <> 0)
+   OR status NOT IN ('optimal', 'feasible');
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT model_id, period, list_sum(list(production ORDER BY item)) AS load
+  FROM (SELECT DISTINCT model_id, item, period, production FROM saa_plan) GROUP BY ALL) WHERE load > 60.0;
+----
+0
+
+# ── the mean-demand plan costs more ──────────────────────────────────────────
+# Planning for the mean scenario (20 a period for both items) gives a plan that looks cheaper (330) but costs 390
+# in expectation over the same five scenarios: 14 more than the SAA plan, which hedges the timing.
+
+statement ok
+CREATE TABLE saa_mean_demand AS SELECT item, period, avg(qty) AS qty FROM saa_demand GROUP BY ALL;
+
+statement ok
+CREATE TABLE saa_mean_plan AS SELECT item, period, production, setup FROM opt_lotsize_by('saa_mean_demand',
+    'saa_items', 'saa_usage', 'saa_capacity', algorithms := ['exact']);
+
+query T
+SELECT value FROM opt_lotsize_objectives_by('saa_mean_demand', 'saa_items', 'saa_usage', 'saa_capacity',
+    algorithms := ['exact']) WHERE metric = 'total_cost';
+----
+330.0
+
+# The mean plan's recourse in each of the five scenarios, as the family defines it: the net position accumulates
+# production - demand; a positive one is held, a negative one is late.
+statement ok
+CREATE TABLE saa_mean_recourse AS
+SELECT item, scenario, sum(CASE WHEN net > 0 THEN holding_cost * net ELSE -backlog_cost * net END) AS cost,
+       bool_and(period < 4 OR net >= 0) AS met
+FROM (SELECT d.item, d.scenario, d.period,
+             sum(m.production - d.qty) OVER (PARTITION BY d.item, d.scenario ORDER BY d.period) AS net
+      FROM saa_demand d JOIN saa_mean_plan m USING (item, period))
+JOIN saa_items USING (item) GROUP BY ALL;
+
+query TTT
+SELECT sum(cost), sum(cost) > 376.0, bool_and(met) FROM (
+  SELECT i.setup_cost * (SELECT count(*) FROM saa_mean_plan m WHERE m.item = i.item AND m.setup)
+         + avg(r.cost) AS cost, bool_and(r.met) AS met
+  FROM saa_items i JOIN saa_mean_recourse r USING (item) GROUP BY i.item, i.setup_cost);
+----
+390.0	true	true
