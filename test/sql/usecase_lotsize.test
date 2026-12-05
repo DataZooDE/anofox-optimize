@@ -188,3 +188,131 @@ query I
 SELECT sum(backlog) > 0 FROM bk_late WHERE item = 'cake';
 ----
 true
+
+# ══ 41b: a bicycle, built from a frame and two wheels ════════════════════════
+#
+# A bicycle (assembly line) needs 1 frame (frame shop) and 2 wheels (wheel shop), from the BOM in anofox-similarity's
+# shape. Lead time 0: the frame and wheels of a period's bicycles must be in stock that period. Only bicycles have
+# external demand, 10 a period for 4 periods; everything is made in batches of 10, and the wheel shop makes at most
+# 40 wheels a period -- the wheels of 20 bicycles.
+#
+# The optimum, by hand: a bicycle setup (100) saves more than holding 10 bicycles a period (40), but holding two
+# periods' worth for a third (+80) does not, so bicycles are built in two batches of 20, in periods 1 and 3 (setups
+# 200, holding 4 * (10 + 10) = 80). Each batch needs 40 wheels in its own period: the shop's whole capacity, so the
+# wheels cannot be made in one run -- two runs of 40, in periods 1 and 3, holding nothing (100). Frames are cheap to
+# hold (1 a unit-period) against a 60 setup: one run of 40 in period 1, holding 20 + 20 (100). Total 480. Merging
+# the bicycle batches into one run of 40 would need 80 wheels in one period; three or four bicycle runs cost at
+# least 100 more in setups than they save. The SQL below checks it independently: every bicycle plan in batches of
+# 10, each with the cheapest frame and wheel plans that supply it.
+
+statement ok
+CREATE TABLE bike_items AS SELECT * FROM (VALUES
+ ('bicycle', 4.0, 100.0, 10.0), ('frame', 1.0, 60.0, 10.0), ('wheel', 0.5, 50.0, 10.0))
+ t(item, holding_cost, setup_cost, lot_multiple);
+
+statement ok
+CREATE TABLE bike_bom AS SELECT * FROM (VALUES ('bicycle', 'frame', 1.0), ('bicycle', 'wheel', 2.0))
+ t(parent_material_id, child_material_id, quantity_per);
+
+statement ok
+CREATE TABLE bike_demand AS SELECT 'bicycle' AS item, p AS period, 10.0 AS qty FROM range(1, 5) r(p);
+
+statement ok
+CREATE TABLE bike_usage AS SELECT * FROM (VALUES ('bicycle', 'assembly', 1.0), ('frame', 'frame_shop', 1.0),
+ ('wheel', 'wheel_shop', 1.0)) t(item, resource, time_per_unit);
+
+statement ok
+CREATE TABLE bike_capacity AS
+SELECT r AS resource, p AS period, CASE WHEN r = 'wheel_shop' THEN 40.0 ELSE 100.0 END AS available
+FROM (VALUES ('assembly'), ('frame_shop'), ('wheel_shop')) s(r), range(1, 5) q(p);
+
+# The independent check: plans as 4-vectors in tens.
+statement ok
+CREATE TABLE bike_v4 AS SELECT a * 10.0 AS x1, b * 10.0 AS x2, c * 10.0 AS x3, d * 10.0 AS x4
+FROM range(9) a(a), range(9) b(b), range(9) c(c), range(9) d(d);
+
+statement ok
+CREATE MACRO bike_cost(k, h, x1, x2, x3, x4, r1, r2, r3, r4) AS
+k * ((x1 > 0)::INT + (x2 > 0)::INT + (x3 > 0)::INT + (x4 > 0)::INT)
+  + h * ((x1 - r1) + (x1 + x2 - r1 - r2) + (x1 + x2 + x3 - r1 - r2 - r3) + (x1 + x2 + x3 + x4 - r1 - r2 - r3 - r4));
+
+statement ok
+CREATE MACRO bike_covers(x1, x2, x3, x4, r1, r2, r3, r4, cap) AS
+x1 >= r1 AND x1 + x2 >= r1 + r2 AND x1 + x2 + x3 >= r1 + r2 + r3 AND x1 + x2 + x3 + x4 = r1 + r2 + r3 + r4
+AND greatest(x1, x2, x3, x4) <= cap;
+
+query I
+WITH b AS (SELECT *, bike_cost(100, 4, x1, x2, x3, x4, 10, 10, 10, 10) AS cost FROM bike_v4
+           WHERE bike_covers(x1, x2, x3, x4, 10, 10, 10, 10, 100)),
+child AS (SELECT b.x1, b.x2, b.x3, b.x4,
+            min(bike_cost(60, 1, f.x1, f.x2, f.x3, f.x4, b.x1, b.x2, b.x3, b.x4))
+              FILTER (WHERE bike_covers(f.x1, f.x2, f.x3, f.x4, b.x1, b.x2, b.x3, b.x4, 100)) AS frames,
+            min(bike_cost(50, 0.5, f.x1, f.x2, f.x3, f.x4, 2 * b.x1, 2 * b.x2, 2 * b.x3, 2 * b.x4))
+              FILTER (WHERE bike_covers(f.x1, f.x2, f.x3, f.x4, 2 * b.x1, 2 * b.x2, 2 * b.x3, 2 * b.x4, 40)) AS wheels
+          FROM b, bike_v4 f GROUP BY ALL)
+SELECT min(b.cost + frames + wheels) FROM b JOIN child USING (x1, x2, x3, x4);
+----
+480.0
+
+statement ok
+CREATE TABLE bike_plan AS
+SELECT * FROM opt_lotsize_by('bike_demand', 'bike_items', 'bike_usage', 'bike_capacity', bom_data := 'bike_bom',
+                             algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of']);
+
+query TT
+SELECT model_id, sum(production) FILTER (WHERE item = 'bicycle') AS bicycles
+FROM bike_plan WHERE model_id IN ('exact', 'best_of') GROUP BY model_id ORDER BY model_id;
+----
+best_of	40.0
+exact	40.0
+
+query TTTT
+SELECT item, list(production ORDER BY period), list(dependent_demand ORDER BY period), list(inventory ORDER BY period)
+FROM bike_plan WHERE model_id = 'exact' GROUP BY item ORDER BY item;
+----
+bicycle	[20.0, 0.0, 20.0, 0.0]	[0.0, 0.0, 0.0, 0.0]	[10.0, 0.0, 10.0, 0.0]
+frame	[40.0, 0.0, 0.0, 0.0]	[20.0, 0.0, 20.0, 0.0]	[20.0, 20.0, 0.0, 0.0]
+wheel	[40.0, 0.0, 40.0, 0.0]	[40.0, 0.0, 40.0, 0.0]	[0.0, 0.0, 0.0, 0.0]
+
+query TTT
+SELECT model_id, value, value = 480.0 FROM opt_lotsize_objectives_by('bike_demand', 'bike_items', 'bike_usage',
+    'bike_capacity', bom_data := 'bike_bom', algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of'])
+WHERE metric = 'total_cost' ORDER BY model_id;
+----
+best_of	480.0	true
+exact	480.0	true
+lot_for_lot	840.0	false
+silver_meal_capacitated	SM_COST	false
+
+# Dependent demand is inside the model for every member: a child's draw is quantity_per x its parent's production
+# in the same period, the child's balance carries it, and no child is ever short of it.
+query I
+SELECT count(*) FROM bike_plan c JOIN bike_plan b ON b.model_id = c.model_id AND b.period = c.period AND b.item = 'bicycle'
+JOIN bike_bom m ON m.parent_material_id = 'bicycle' AND m.child_material_id = c.item
+WHERE c.dependent_demand <> m.quantity_per * b.production;
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT *, coalesce(lag(inventory) OVER (PARTITION BY model_id, item ORDER BY period), 0) AS before FROM bike_plan)
+WHERE inventory <> before + production - demand - dependent_demand OR inventory < 0 OR status NOT IN ('optimal', 'feasible');
+----
+0
+
+# Capacity per resource and period, ordered sum in doubles.
+query I
+SELECT count(*) FROM (
+  SELECT p.model_id, p.period, u.resource,
+         list_sum(list(u.time_per_unit * p.production ORDER BY p.item)) AS load, any_value(c.available) AS available
+  FROM bike_plan p JOIN bike_usage u USING (item) JOIN bike_capacity c ON c.resource = u.resource AND c.period = p.period
+  GROUP BY ALL) WHERE load > available;
+----
+0
+
+# A cyclic BOM is an error: a wheel that needs a bicycle has no production order.
+statement error
+SELECT * FROM opt_lotsize_by('bike_demand', 'bike_items', 'bike_usage', 'bike_capacity',
+    bom_data := '(FROM bike_bom UNION ALL SELECT ''wheel'', ''bicycle'', 1.0)', algorithms := ['exact']);
+----
+bom has a cycle

@@ -368,3 +368,34 @@ SELECT status, sum(backlog) FROM opt_lotsize_by('(SELECT ''a'' AS item, 2 AS per
     backlog_cost := 3.0, algorithms := ['exact']) GROUP BY status;
 ----
 optimal	15.0
+
+# ── the BOM ──────────────────────────────────────────────────────────────────
+# Item 1 needs 2 of item 2 (lead time 0): item 2's dependent demand is twice item 1's production.
+query TT
+SELECT r.production, r.dependent_demand FROM (
+  SELECT opt_lotsize_exact([[[5.0, 5.0], [0.0, 0.0]]], [itm(1.0, 100.0), itm(1.0, 1.0)], [[1.0], [1.0]],
+                           [[100.0, 100.0]], [[0.0, 2.0], [0.0, 0.0]]) AS r);
+----
+[[10.0, 0.0], [20.0, 0.0]]	[[0.0, 0.0], [20.0, 0.0]]
+
+statement error
+SELECT opt_lotsize_exact([[[5.0], [0.0]]], [itm(1.0, 1.0), itm(1.0, 1.0)], [[1.0], [1.0]], [[100.0]],
+                         [[0.0, 2.0], [1.0, 0.0]]);
+----
+bom has a cycle
+
+statement error
+SELECT opt_lotsize_exact([[[5.0]]], [itm(1.0, 1.0)], [[1.0]], [[100.0]], [[1.0]]);
+----
+bom has a cycle: item 1 needs itself
+
+statement error
+SELECT opt_lotsize_exact([[[5.0], [0.0]]], [itm(1.0, 1.0), itm(1.0, 1.0)], [[1.0], [1.0]], [[100.0]], [[0.0, 2.0]]);
+----
+bom has 1 rows, items has 2
+
+statement error
+SELECT opt_lotsize_exact([[[5.0], [0.0]]], [itm(1.0, 1.0), itm(1.0, 1.0)], [[1.0], [1.0]], [[100.0]],
+                         [[0.0, -2.0], [0.0, 0.0]]);
+----
+bom quantity_per must be finite and >= 0
