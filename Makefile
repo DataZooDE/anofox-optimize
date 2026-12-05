@@ -10,7 +10,13 @@ include extension-ci-tools/makefiles/duckdb_extension.Makefile
 test_visualization:
 	python3 scripts/visualization_pickup.py build/release/extension/anofox_optimize/anofox_optimize.duckdb_extension
 
-.PHONY: audit test_wasm check-docs bump-plugin check-linkage
+# ONLINE and manual, never in CI: released sibling extensions' output (anofox_similarity's BOM
+# explosion, anofox_forecast's forecasts, anofox_inventory's Wagner-Whitin) fed into the families,
+# test/sql_integration/*.sql. A local build needs SIBLING_ARGS=--allow-metadata-mismatch.
+test_siblings:
+	python3 scripts/sibling_integration.py build/release/extension/anofox_optimize/anofox_optimize.duckdb_extension $(SIBLING_ARGS)
+
+.PHONY: audit test_wasm check-docs bump-plugin check-linkage test_siblings
 
 # Build-free checks (#9): the wasm duckdb_signature section walker's self-test,
 # which scripts/extension-upload.sh relies on to guard every wasm upload, and

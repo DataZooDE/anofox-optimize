@@ -270,6 +270,16 @@ make test        # every test/sql/*.test
 make check-docs  # every SQL example in README, docs/ and the skills
 ```
 
+`make test_siblings` is an **online, manual** check, not part of `make test`
+and not run in CI: it downloads released sibling extensions and pipes their
+output into the families (`test/sql_integration/*.sql`) — anofox_similarity's
+BOM explosion into `opt_lotsize_by(bom_data := ...)`, anofox_forecast's
+forecast and its interval into lotsize demand and demand scenarios, and
+anofox_inventory's Wagner-Whitin cost against `opt_lotsize_exact`. A sibling
+that cannot be downloaded is reported as SKIP-NETWORK, not as a failure. A
+local build (its version is a commit hash) needs
+`make test_siblings SIBLING_ARGS=--allow-metadata-mismatch`.
+
 ## Telemetry
 
 Anonymous usage telemetry, opt-out. See [TELEMETRY.md](TELEMETRY.md).
