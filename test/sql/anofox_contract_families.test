@@ -397,6 +397,8 @@ opt_knapsack_by	selection
 opt_knapsack_md_by	selection
 opt_knapsack_md_objectives_by	summary
 opt_knapsack_objectives_by	summary
+opt_mckp_by	choice
+opt_mckp_objectives_by	summary
 opt_pack_by	assignment
 opt_pack_objectives_by	summary
 opt_pack_vector_by	assignment
@@ -443,7 +445,7 @@ opt_assortment_recapture_by	assortment_recapture_
 query I
 SELECT count(*) FROM duckdb_functions() WHERE tags['anofox.contract'] = '1';
 ----
-44
+48
 
 query I
 WITH t AS (FROM opt_sequence_by('many', 'item', '(SELECT from_id, to_id, value FROM many_pairs)', group_col := 'my group',
