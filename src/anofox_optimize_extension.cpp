@@ -7,11 +7,16 @@
 #include "batching.hpp"
 #include "contract.hpp"
 #include "knapsack.hpp"
+#include "lotsize.hpp"
+#include "mckp.hpp"
 #include "matrix.hpp"
 #include "selection.hpp"
 #include "packing.hpp"
 #include "scheduling.hpp"
 #include "sequencing.hpp"
+#include "settings.hpp"
+#include "transport.hpp"
+#include "multidim.hpp"
 #include "anofox_optimize_banner.hpp"
 
 #ifdef ANOFOX_TELEMETRY_ENABLED
@@ -90,6 +95,7 @@ static void LoadInternal(ExtensionLoader &loader) {
 	telemetry.AssociateGroup("deployment", PostHogTelemetry::GetDistinctId());
 	telemetry.CaptureExtensionLoad("anofox_optimize", version);
 #endif
+	RegisterSolverSettings(loader);
 	RegisterPackingFunctions(loader);
 	RegisterKnapsackFunctions(loader);
 	RegisterSequencingFunctions(loader);
@@ -97,6 +103,10 @@ static void LoadInternal(ExtensionLoader &loader) {
 	RegisterBatchingFunctions(loader);
 	RegisterSelectionFunctions(loader);
 	RegisterMatrixFunctions(loader);
+	RegisterMckpFunctions(loader);
+	RegisterLotsizeFunctions(loader);
+	RegisterTransportFunctions(loader);
+	RegisterMultidimFunctions(loader);
 	RegisterVersionFunction(loader);
 	RegisterContractFunctions(loader);
 	ApplyContractTags(loader, preexisting);

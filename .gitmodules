@@ -14,3 +14,6 @@
 [submodule "duckdb-compat"]
 	path = duckdb-compat
 	url = https://github.com/DataZooDE/duckdb-compat.git
+[submodule "third_party/highs"]
+	path = third_party/highs
+	url = https://github.com/ERGO-Code/HiGHS.git

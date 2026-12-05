@@ -1,0 +1,78 @@
+# name: test/sql/solver_settings.test
+# description: the LP/MIP backend's options (#37) are DuckDB settings with
+#              validated values, so that every family keeps one signature
+# group: [anofox_optimize]
+
+require anofox_optimize
+
+# Defaults: 10 seconds (5 in DuckDB-Wasm, which runs this file too), and a
+# MIP gap of 0, which means "prove optimality".
+query I
+SELECT current_setting('anofox_optimize_time_limit') IN (10.0, 5.0);
+----
+true
+
+query I
+SELECT current_setting('anofox_optimize_mip_gap');
+----
+0.0
+
+statement ok
+SET anofox_optimize_time_limit = 2.5;
+
+query I
+SELECT current_setting('anofox_optimize_time_limit');
+----
+2.5
+
+statement ok
+SET anofox_optimize_mip_gap = 0.01;
+
+query I
+SELECT current_setting('anofox_optimize_mip_gap');
+----
+0.01
+
+# An unlimited or negative time limit could hang a query: refused.
+statement error
+SET anofox_optimize_time_limit = 0;
+----
+must be a finite number of seconds > 0
+
+statement error
+SET anofox_optimize_time_limit = -1;
+----
+must be a finite number of seconds > 0
+
+statement error
+SET anofox_optimize_time_limit = 'inf';
+----
+must be a finite number of seconds > 0
+
+# A gap of 1 or more would accept any answer as "optimal": refused.
+statement error
+SET anofox_optimize_mip_gap = 1;
+----
+must be in [0, 1)
+
+statement error
+SET anofox_optimize_mip_gap = -0.1;
+----
+must be in [0, 1)
+
+# A refused SET leaves the previous value in place.
+query II
+SELECT current_setting('anofox_optimize_time_limit'), current_setting('anofox_optimize_mip_gap');
+----
+2.5	0.01
+
+statement ok
+RESET anofox_optimize_time_limit;
+
+statement ok
+RESET anofox_optimize_mip_gap;
+
+query I
+SELECT current_setting('anofox_optimize_mip_gap');
+----
+0.0

@@ -10,7 +10,7 @@ include extension-ci-tools/makefiles/duckdb_extension.Makefile
 test_visualization:
 	python3 scripts/visualization_pickup.py build/release/extension/anofox_optimize/anofox_optimize.duckdb_extension
 
-.PHONY: audit test_wasm check-docs bump-plugin
+.PHONY: audit test_wasm check-docs bump-plugin check-linkage
 
 # Build-free checks (#9): the wasm duckdb_signature section walker's self-test,
 # which scripts/extension-upload.sh relies on to guard every wasm upload, and
@@ -36,3 +36,9 @@ check-docs:
 # Release step: set plugin.json and every SKILL.md to the newest CHANGELOG release.
 bump-plugin:
 	./scripts/bump_plugin_version.sh
+
+# The extension must ship dependency free: HiGHS is compiled in and OpenSSL is
+# linked statically, so the built file may need only the platform's C/C++
+# runtime (scripts/check_linkage.py).
+check-linkage:
+	python3 scripts/check_linkage.py $(PROJ_DIR)build/release/extension/anofox_optimize/anofox_optimize.duckdb_extension
