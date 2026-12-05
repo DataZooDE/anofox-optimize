@@ -79,6 +79,17 @@ SELECT anofox_plot(t) FROM opt_schedule_objectives_by('jobs', 'job', 'minutes', 
 <!-- /family:lotsize -->
 
 <!-- family:transport -->
+`opt_transport_by` produces a new `flow` schema: one row per lane and
+algorithm with `source, sink, flow, unit_cost, cost, supply, demand, priority,
+unmet, fill_rate, shadow_price, status, guarantee, bound, gap, row_order`.
+anofox-visualization does not know `flow` yet (a follow-up is filed), so plot
+it as a table or pivot it yourself:
+
+```sql
+PIVOT (SELECT source, sink, flow FROM opt_transport_by('brake_plants', 'brake_customers', 'brake_freight',
+                                                        algorithms := ['lp']))
+ON sink USING sum(flow) ORDER BY source;
+```
 <!-- /family:transport -->
 
 <!-- family:multidim -->

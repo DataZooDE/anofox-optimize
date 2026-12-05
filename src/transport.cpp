@@ -933,10 +933,10 @@ void RegisterProducers(ExtensionLoader &loader) {
 		              "are NULL when unknown; proven_optimal is 1.0 for guarantee 'exact', else 0.0. Same arguments "
 		              "as transport_by.";
 		const std::string example =
-		    is_long ? "SELECT * FROM opt_transport_by('plants', 'customers', 'freight', objective := 'fair_share', "
-		              "algorithms := ['proportional', 'lp']);"
-		            : "SELECT * FROM opt_transport_objectives_by('plants', 'customers', 'freight', single_source := "
-		              "true, algorithms := ['priority_fill', 'mip']);";
+		    is_long ? "SELECT * FROM opt_transport_by('brake_plants', 'brake_customers', 'brake_freight', "
+		              "objective := 'fair_share', algorithms := ['proportional', 'lp']);"
+		            : "SELECT * FROM opt_transport_objectives_by('brake_plants', 'brake_customers', 'brake_freight', "
+		              "single_source := true, algorithms := ['priority_fill', 'mip']);";
 		for (auto &name : {primary, "opt_transport" + kind}) {
 			auto info = anofox_optimize::MakeTableMacroInfo(name, PRODUCER_PARAMETERS, PRODUCER_DEFAULTS, body.c_str());
 			info->temporary = true;
@@ -1001,9 +1001,9 @@ void RegisterTransportFunctions(ExtensionLoader &loader) {
 	AddTransportFamily(loader, "mip", Mip,
 	                   "Exact mixed-integer program (HiGHS): whole-unit quantities, and with single_source one binary "
 	                   "per lane; the stages are solved as in lp. shadow_price is that of the LP over the lanes the "
-	                   "MIP chose with quantities continuous, so it ignores the whole-unit rounding. Whole units are a real "
-	                   "restriction: a sink of 0.5 gets nothing, and fair_share cannot split 10 units 2.5 each. "
-	                   "Refused above "
+	                   "MIP chose with quantities continuous, so it ignores the whole-unit rounding. Whole units are "
+	                   "a real restriction: a sink of 0.5 gets nothing, and fair_share cannot split 10 units 2.5 "
+	                   "each. Refused above "
 	                   "20000 columns (the lanes, twice with single_source). A solve stopped by "
 	                   "anofox_optimize_time_limit returns its incumbent as guarantee 'feasible' with no bound." +
 	                       shape);
