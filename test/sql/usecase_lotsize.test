@@ -60,17 +60,55 @@ SELECT x, s_inv + x - need AS inv, CASE WHEN x > 0 THEN k ELSE 0 END + h * lot *
 FROM bk_step, range(0, 40) xs(x)
 WHERE item = item_ AND t = t_ AND s_inv + x >= need AND s_inv + x - need <= later;
 
-loop day 1 7
+# One DP stage per day, unrolled: the DuckDB-Wasm harness (test/wasm) has no `loop`.
 
 statement ok
 INSERT INTO bk_dp
-SELECT ${day}, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
-FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', ${day}) b, LATERAL bk_bake(s.c, 'cake', ${day}) c,
-     LATERAL bk_bake(s.r, 'rolls', ${day}) r
-WHERE s.t = ${day} - 1 AND b.load + c.load + r.load <= b.cap
+SELECT 1, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
+FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', 1) b, LATERAL bk_bake(s.c, 'cake', 1) c,
+     LATERAL bk_bake(s.r, 'rolls', 1) r
+WHERE s.t = 1 - 1 AND b.load + c.load + r.load <= b.cap
 GROUP BY ALL;
 
-endloop
+statement ok
+INSERT INTO bk_dp
+SELECT 2, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
+FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', 2) b, LATERAL bk_bake(s.c, 'cake', 2) c,
+     LATERAL bk_bake(s.r, 'rolls', 2) r
+WHERE s.t = 2 - 1 AND b.load + c.load + r.load <= b.cap
+GROUP BY ALL;
+
+statement ok
+INSERT INTO bk_dp
+SELECT 3, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
+FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', 3) b, LATERAL bk_bake(s.c, 'cake', 3) c,
+     LATERAL bk_bake(s.r, 'rolls', 3) r
+WHERE s.t = 3 - 1 AND b.load + c.load + r.load <= b.cap
+GROUP BY ALL;
+
+statement ok
+INSERT INTO bk_dp
+SELECT 4, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
+FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', 4) b, LATERAL bk_bake(s.c, 'cake', 4) c,
+     LATERAL bk_bake(s.r, 'rolls', 4) r
+WHERE s.t = 4 - 1 AND b.load + c.load + r.load <= b.cap
+GROUP BY ALL;
+
+statement ok
+INSERT INTO bk_dp
+SELECT 5, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
+FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', 5) b, LATERAL bk_bake(s.c, 'cake', 5) c,
+     LATERAL bk_bake(s.r, 'rolls', 5) r
+WHERE s.t = 5 - 1 AND b.load + c.load + r.load <= b.cap
+GROUP BY ALL;
+
+statement ok
+INSERT INTO bk_dp
+SELECT 6, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
+FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', 6) b, LATERAL bk_bake(s.c, 'cake', 6) c,
+     LATERAL bk_bake(s.r, 'rolls', 6) r
+WHERE s.t = 6 - 1 AND b.load + c.load + r.load <= b.cap
+GROUP BY ALL;
 
 query I
 SELECT min(cost) FROM bk_dp WHERE t = 6;
