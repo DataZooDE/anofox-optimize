@@ -294,6 +294,25 @@ is the k-th job to run.
 <!-- /family:transport -->
 
 <!-- family:multidim -->
+### Several capacities: check every dimension
+
+The weak members are `pack_vector_next_fit` and `knapsack_md_greedy_dominant`.
+A bin or selection fits only when **every** dimension fits, summed in item
+order:
+
+```sql
+WITH placed AS (FROM opt_pack_vector_by('vm_demand', 'vm', 'resource', 'amount', 'host_size',
+                                        algorithms := ['next_fit', 'best_of']))
+SELECT bool_and(load <= cap) AS every_host_fits
+FROM (SELECT model_id, bin, dim, any_value(capacity) AS cap, list_sum(list(size ORDER BY item)) AS load
+      FROM placed GROUP BY ALL);
+```
+
+The packing `bound` is the L1 bound (largest per-dimension `ceil(total /
+capacity)`); it ignores how dimensions interact, so `heuristic` above it means
+unproven, not necessarily suboptimal. The knapsack `bound` is the LP
+relaxation. A MIP answer repaired by the item-order rule is reported as
+`heuristic`, never `exact`.
 <!-- /family:multidim -->
 
 ## Tests that could fail

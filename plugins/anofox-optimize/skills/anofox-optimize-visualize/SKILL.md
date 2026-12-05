@@ -82,6 +82,19 @@ SELECT anofox_plot(t) FROM opt_schedule_objectives_by('jobs', 'job', 'minutes', 
 <!-- /family:transport -->
 
 <!-- family:multidim -->
+### Several dimensions
+
+`opt_pack_vector_by` (`assignment`) and `opt_knapsack_md_by` (`selection`)
+return one row **per item and dimension**, with a `dim` column and `guarantee,
+bound, gap` before `row_order`. Filter to one `dim` before plotting or
+counting items, or each item appears once per dimension. Load per host and
+resource as text:
+
+```sql
+SELECT bin, dim, sum(size) AS load, any_value(capacity) AS capacity
+FROM opt_pack_vector_by('vm_demand', 'vm', 'resource', 'amount', 'host_size')
+GROUP BY ALL ORDER BY bin, dim;
+```
 <!-- /family:multidim -->
 
 ## Without the visualization extension

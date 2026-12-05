@@ -229,6 +229,32 @@ SELECT opt_portfolio_best_of([0.10, 0.08, 0.12], [0.04, 0.006, 0.01,  0.006, 0.0
 <!-- /family:transport -->
 
 <!-- family:multidim -->
+### Several capacities at once — `knapsack_md_*` and `pack_vector_*`
+
+When an item uses more than one resource — kg **and** m³ on a truck, CPU
+**and** RAM on a host — the one-dimensional `knapsack_*` / `pack_*` see only
+one of them. Every dimension here is a hard, independent capacity.
+
+```text
+opt_knapsack_md_<member>(values DOUBLE[], weights DOUBLE[][] /*[item][dim]*/, capacity DOUBLE[] /*[dim]*/)
+  -> STRUCT(selected BOOLEAN[], total_value DOUBLE, total_weight DOUBLE[], guarantee, bound, gap)
+opt_pack_vector_<member>(sizes DOUBLE[][] /*[item][dim]*/, capacity DOUBLE[] /*[dim]*/)
+  -> STRUCT(bins_used BIGINT, assignment BIGINT[], loads DOUBLE[][], guarantee, bound, gap)
+```
+
+Knapsack members: `opt_knapsack_md_greedy_dominant` (weak: value per largest
+normalized weight, blind to complementary items), `opt_knapsack_md_greedy_surrogate`
+(value per LP-dual-weighted weight; still heuristic), `opt_knapsack_md_exact` (MIP,
+refuses above 100 items), `opt_knapsack_md_best_of`. Packing members:
+`opt_pack_vector_next_fit` (weak), `opt_pack_vector_first_fit_decreasing` (by largest
+normalized size), `opt_pack_vector_exact` (MIP, refuses above 40 items),
+`opt_pack_vector_best_of`. Bins are identical; different host types are not modelled.
+
+```sql
+SELECT opt_knapsack_md_best_of([6.0, 6.0, 10.0], [[5.0, 1.0], [1.0, 5.0], [4.0, 4.0]], [6.0, 6.0]).total_value AS best,
+       opt_pack_vector_best_of([[6.0, 1.0], [1.0, 6.0], [5.0, 5.0]], [7.0, 7.0]).bins_used AS bins;
+-- best 12, bins 2
+```
 <!-- /family:multidim -->
 
 ## Choosing the member

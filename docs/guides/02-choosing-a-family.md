@@ -109,6 +109,17 @@ keeping the last one. See [Working With Your Tables](03-working-with-your-tables
 <!-- /family:transport -->
 
 <!-- family:multidim -->
+## More than one capacity
+
+If an item uses several resources at once — weight **and** volume, CPU **and**
+RAM — use `knapsack_md_*` (choose items for one container) or `pack_vector_*`
+(fewest identical containers for all items) rather than `knapsack_*` / `pack_*`,
+which would check one dimension and overfill another. See
+[the multidim guide](families/multidim.md).
+
+```sql
+SELECT opt_pack_vector_best_of([[6.0, 1.0], [1.0, 6.0], [5.0, 5.0]], [7.0, 7.0]).bins_used AS hosts;
+```
 <!-- /family:multidim -->
 
 ## Sizes and limits
