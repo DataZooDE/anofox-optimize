@@ -844,14 +844,6 @@ bool PlanHeuristic(const Instance &in, Rule rule, Plan &p) {
 
 // ── the members ──────────────────────────────────────────────────────────────
 
-//! An infeasible instance, proven so (by the MIP, or by its LP relaxation): no plan, nothing to bound. The
-//! integration branch's Certificate::ProvenInfeasible() says the same.
-Certificate ProvenInfeasible() {
-	Certificate c;
-	c.guarantee = Guarantee::EXACT;
-	return c;
-}
-
 //! The first periods of an instance, with backlog allowed to remain at the end unless they are all of it.
 Instance Truncate(const Instance &in, idx_t periods) {
 	Instance p = in;
@@ -905,7 +897,7 @@ void NoPlan(const Instance &in, Outcome &o, const solver::SolveOptions &options)
 		o.kind = Kind::INFEASIBLE;
 		o.status = "infeasible";
 		o.violated = Attribute(in, options);
-		o.cert = ProvenInfeasible();
+		o.cert = Certificate::ProvenInfeasible();
 	}
 }
 
@@ -988,7 +980,7 @@ Outcome Exact(const Instance &in, const solver::SolveOptions &options) {
 		o.kind = Kind::INFEASIBLE;
 		o.status = "infeasible";
 		o.violated = Attribute(in, options);
-		o.cert = ProvenInfeasible();
+		o.cert = Certificate::ProvenInfeasible();
 		return o;
 	}
 	if (!ReadPlan(in, m, r.x, o.plan) || !Evaluate(in, o)) {
