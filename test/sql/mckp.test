@@ -1,0 +1,375 @@
+# name: test/sql/mckp.test
+# description: multiple-choice knapsack (#40): validation, limits, spread and
+#              the certificate on many small instances
+# group: [anofox_optimize]
+
+require anofox_optimize
+
+# ── the result ───────────────────────────────────────────────────────────────
+
+query T
+SELECT typeof(opt_mckp_exact([1, 1], [0.0, 1.0], [[0.0], [1.0]], [1.0]));
+----
+STRUCT(chosen BOOLEAN[], total_value DOUBLE, total_cost DOUBLE[], shadow_price DOUBLE[], status VARCHAR, violated VARCHAR, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)
+
+# Units need not be contiguous or sorted; chosen follows the input rows.
+query TRT
+SELECT r.chosen, r.total_value, r.total_cost FROM (
+    SELECT opt_mckp_exact([7, 3, 7, 3], [5.0, 1.0, 6.0, 4.0], [[2.0], [1.0], [3.0], [2.0]], [4.0]) AS r);
+----
+[true, false, false, true]	9.0	[4.0]
+
+# No options at all: nothing to choose, value 0.
+query TRTT
+SELECT r.chosen, r.total_value, r.total_cost, r.status FROM (
+    SELECT opt_mckp_best_of([]::BIGINT[], []::DOUBLE[], []::DOUBLE[][], [5.0, 1.0]) AS r);
+----
+[]	0.0	[0.0, 0.0]	optimal
+
+# A NULL argument gives a NULL result, as everywhere in this extension.
+query I
+SELECT opt_mckp_greedy_incremental(NULL::BIGINT[], [1.0], [[1.0]], [1.0]) IS NULL;
+----
+true
+
+query I
+SELECT opt_mckp_exact([1], [1.0], [[1.0]], NULL::DOUBLE[]) IS NULL;
+----
+true
+
+# ── validation: each a clear error ───────────────────────────────────────────
+
+statement error
+SELECT opt_mckp_exact([1, 2], [1.0], [[1.0], [1.0]], [1.0]);
+----
+the same length
+
+statement error
+SELECT opt_mckp_exact([1, 2], [1.0, 2.0], [[1.0], [1.0, 2.0]], [1.0]);
+----
+one entry per budget
+
+statement error
+SELECT opt_mckp_exact([1], [1.0], [[]::DOUBLE[]], []::DOUBLE[]);
+----
+at least one budget
+
+statement error
+SELECT opt_mckp_lp_rounding([1, 1], [1.0, 2.0], [[1.0], [-1.0]], [1.0]);
+----
+must be >= 0
+
+statement error
+SELECT opt_mckp_greedy_incremental([1, 1], [1.0, 2.0], [[1.0], ['inf'::DOUBLE]], [1.0]);
+----
+finite
+
+statement error
+SELECT opt_mckp_best_of([1, 1], [1.0, 'nan'::DOUBLE], [[1.0], [1.0]], [1.0]);
+----
+finite
+
+statement error
+SELECT opt_mckp_exact([1, NULL], [1.0, 2.0], [[1.0], [1.0]], [1.0]);
+----
+NULL
+
+statement error
+SELECT opt_mckp_exact([1, 1], [1.0, NULL], [[1.0], [1.0]], [1.0]);
+----
+NULL
+
+statement error
+SELECT opt_mckp_exact([1, 1], [1.0, 2.0], [[1.0], [NULL]], [1.0]);
+----
+NULL
+
+statement error
+SELECT opt_mckp_exact([1, 1], [1.0, 2.0], [[1.0], NULL], [1.0]);
+----
+NULL
+
+statement error
+SELECT opt_mckp_exact([1], [1.0], [[1.0]], [NULL]);
+----
+NULL
+
+statement error
+SELECT opt_mckp_exact([1], [1.0], [[1.0]], [-1.0]);
+----
+budget
+
+statement error
+SELECT opt_mckp_exact([1], [1.0], [[1.0]], ['inf'::DOUBLE]);
+----
+finite
+
+# ── many small instances, each brute-forced ──────────────────────────────────
+# 300 instances of 5 units x 4 options. Kind 0: one budget, integer costs (the
+# DP path). Kind 1: two budgets (the MIP path), some of them infeasible. Kind
+# 2: one budget in tenths (the MIP path), where a sum in doubles can exceed a
+# budget its decimal sum meets. All 1024 plans of every instance are
+# enumerated, the costs summed in option order.
+
+statement ok
+CREATE TABLE inst AS
+SELECT g, g % 3 AS kind, u, o,
+       ((g * 7 + u * 5 + o * 11) % 13 + [0, 2, 9, 12][o + 1])::DOUBLE AS v,
+       CASE WHEN g % 3 = 2 THEN ((g * 3 + u * 7 + o * 5) % 5 + 3 * o) / 10.0
+            ELSE ((g * 3 + u * 7 + o * 5) % 5 + 3 * o)::DOUBLE END AS c1,
+       ((g * 5 + u * 3 + o * 7) % 7)::DOUBLE AS c2
+FROM range(0, 300) a(g), range(0, 5) b(u), range(0, 4) c(o);
+
+statement ok
+CREATE TABLE inst_b AS
+SELECT g, kind, CASE WHEN kind = 2 THEN 1.5 + (g % 11) / 10.0 ELSE 15.0 + g % 11 END AS b1, 14.0 + g % 6 AS b2
+FROM (SELECT DISTINCT g, kind FROM inst);
+
+statement ok
+CREATE TABLE inst_brute AS
+WITH plans AS (
+    SELECT i.g, p, list(v ORDER BY u) AS vs, list(c1 ORDER BY u) AS c1s, list(c2 ORDER BY u) AS c2s
+    FROM inst i, range(0, 1024) t(p) WHERE o = (p // (4 ** u)::BIGINT) % 4 GROUP BY i.g, p)
+SELECT g, max(list_sum(vs)) FILTER (list_sum(c1s) <= b1 AND (kind <> 1 OR list_sum(c2s) <= b2)) AS optimum
+FROM plans JOIN inst_b USING (g) GROUP BY g;
+
+statement ok
+CREATE TABLE inst_solved AS
+WITH l AS (
+    SELECT g, kind, b1, b2, list(u ORDER BY u, o) AS us, list(v ORDER BY u, o) AS vs,
+           list(CASE WHEN kind = 1 THEN [c1, c2] ELSE [c1] END ORDER BY u, o) AS cs,
+           list(c1 ORDER BY u, o) AS c1s, list(c2 ORDER BY u, o) AS c2s
+    FROM inst JOIN inst_b USING (g, kind) GROUP BY ALL),
+b AS (SELECT *, CASE WHEN kind = 1 THEN [b1, b2] ELSE [b1] END AS bud FROM l)
+SELECT g, kind, b1, b2, c1s, c2s, opt_mckp_greedy_incremental(us, vs, cs, bud) AS gr,
+       opt_mckp_lp_rounding(us, vs, cs, bud) AS lr, opt_mckp_exact(us, vs, cs, bud) AS ex,
+       opt_mckp_best_of(us, vs, cs, bud) AS bo
+FROM b;
+
+# 21 two-budget instances have no plan that fits: every member says
+# 'infeasible' with no plan, and exact and best_of say it is proven.
+query III
+SELECT count(*), count(*) FILTER (optimum IS NULL), count(*) FILTER (optimum IS NULL AND kind = 1) FROM inst_brute JOIN inst_b USING (g);
+----
+300	21	21
+
+query I
+SELECT count(*) FROM inst_solved JOIN inst_brute USING (g), LATERAL (SELECT unnest([gr, lr, ex, bo]) AS r)
+WHERE optimum IS NULL AND (r.status <> 'infeasible' OR r.chosen IS NOT NULL OR r.total_value IS NOT NULL
+                           OR r.violated NOT IN ('budget[1]', 'budget[2]'));
+----
+0
+
+query I
+SELECT count(*) FROM inst_solved JOIN inst_brute USING (g)
+WHERE optimum IS NULL AND (ex.guarantee <> 'exact' OR bo.guarantee <> 'exact');
+----
+0
+
+# Every plan returned fits by the ordered sum and picks one option per unit.
+query I
+SELECT count(*) FROM inst_solved, LATERAL (SELECT unnest([gr, lr, ex, bo]) AS r)
+WHERE r.status <> 'infeasible' AND (len([x FOR x IN r.chosen IF x]) <> 5
+   OR list_sum([c1s[i] FOR i IN range(1, 21) IF r.chosen[i]]) > b1
+   OR (kind = 1 AND list_sum([c2s[i] FOR i IN range(1, 21) IF r.chosen[i]]) > b2)
+   OR r.total_cost[1] <> list_sum([c1s[i] FOR i IN range(1, 21) IF r.chosen[i]]));
+----
+0
+
+# exact and best_of equal the enumeration on every feasible instance, proven
+# optimal, on all three paths (the decimal one included).
+query IIII
+SELECT kind, count(*), count(*) FILTER (ex.total_value = optimum AND ex.guarantee = 'exact' AND ex.status = 'optimal'),
+       count(*) FILTER (bo.total_value = optimum AND bo.guarantee = 'exact' AND bo.status = 'optimal')
+FROM inst_solved JOIN inst_brute USING (g) WHERE optimum IS NOT NULL GROUP BY kind ORDER BY kind;
+----
+0	100	100	100
+1	79	79	79
+2	100	100	100
+
+# best_of never loses to a member it contains; no heuristic beats the optimum,
+# and its LP bound is never below it.
+query I
+SELECT count(*) FROM inst_solved JOIN inst_brute USING (g)
+WHERE optimum IS NOT NULL AND (bo.total_value < greatest(gr.total_value, lr.total_value, ex.total_value)
+   OR gr.total_value > optimum OR lr.total_value > optimum OR gr.bound < optimum OR lr.bound < optimum);
+----
+0
+
+# A heuristic plan claims 'exact' exactly when it meets its bound.
+query I
+SELECT count(*) FROM inst_solved, LATERAL (SELECT unnest([gr, lr]) AS r)
+WHERE r.status = 'heuristic' AND (r.guarantee = 'exact') <> (r.gap = 0);
+----
+0
+
+# Spread, per kind: greedy_incremental misses the optimum often; lp_rounding
+# beats it often, loses to it sometimes, and misses the optimum itself on a few
+# instances, which exact then finds. No member matches another everywhere.
+query IIIII
+SELECT kind, count(*) FILTER (gr.total_value < optimum), count(*) FILTER (lr.total_value > gr.total_value),
+       count(*) FILTER (lr.total_value < gr.total_value), count(*) FILTER (lr.total_value < optimum)
+FROM inst_solved JOIN inst_brute USING (g) WHERE optimum IS NOT NULL GROUP BY kind ORDER BY kind;
+----
+0	53	48	5	5
+1	37	32	5	5
+2	54	45	6	9
+
+# The LP duals are the same for every member (they come from one LP) and >= 0.
+query I
+SELECT count(*) FROM inst_solved
+WHERE ex.status <> 'infeasible' AND (gr.shadow_price IS DISTINCT FROM ex.shadow_price
+   OR lr.shadow_price IS DISTINCT FROM bo.shadow_price
+   OR list_min(ex.shadow_price) < 0 OR len(ex.shadow_price) <> (CASE WHEN kind = 1 THEN 2 ELSE 1 END));
+----
+0
+
+# Deterministic: the same input, the same answer.
+query I
+SELECT opt_mckp_exact(
+    [0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3], [1.0, 5.0, 7.0, 2.0, 6.0, 8.0, 3.0, 4.0, 9.0, 1.0, 1.0, 9.0],
+    [[0.0, 0.0], [2.0, 3.0], [5.0, 1.0], [0.0, 0.0], [2.0, 3.0], [5.0, 1.0], [0.0, 0.0], [2.0, 3.0], [5.0, 1.0],
+     [0.0, 0.0], [2.0, 3.0], [5.0, 1.0]], [9.0, 6.0])
+    IS NOT DISTINCT FROM opt_mckp_exact(
+    [0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3], [1.0, 5.0, 7.0, 2.0, 6.0, 8.0, 3.0, 4.0, 9.0, 1.0, 1.0, 9.0],
+    [[0.0, 0.0], [2.0, 3.0], [5.0, 1.0], [0.0, 0.0], [2.0, 3.0], [5.0, 1.0], [0.0, 0.0], [2.0, 3.0], [5.0, 1.0],
+     [0.0, 0.0], [2.0, 3.0], [5.0, 1.0]], [9.0, 6.0]);
+----
+true
+
+# ── limits ───────────────────────────────────────────────────────────────────
+# Two budgets and 20001 options: over the MIP's limit of 20000 columns, exact
+# refuses; every other field is NULL. best_of still answers, from the
+# heuristics, with their LP bound.
+statement ok
+CREATE TABLE big AS
+SELECT list(i // 3 ORDER BY i) AS u, list(((i * 7) % 11)::DOUBLE ORDER BY i) AS v,
+       list([(i % 3)::DOUBLE, ((i * 5) % 3)::DOUBLE] ORDER BY i) AS c
+FROM range(0, 20001) t(i);
+
+query TTIIII
+SELECT r.guarantee, r.status, r.chosen IS NULL, r.total_value IS NULL, r.bound IS NULL, r.shadow_price IS NULL
+FROM (SELECT opt_mckp_exact(u, v, c, [5000.0, 5000.0]) AS r FROM big);
+----
+refused	refused	true	true	true	true
+
+query TII
+SELECT r.guarantee IN ('heuristic', 'exact'), r.total_value > 0, r.bound >= r.total_value
+FROM (SELECT opt_mckp_best_of(u, v, c, [5000.0, 5000.0]) AS r FROM big);
+----
+true	true	true
+
+# One budget with integer costs takes the DP, which has its own limit: 30000
+# options are fine there (10000 units x 901 budget units).
+query TT
+SELECT r.status, r.guarantee FROM (
+    SELECT opt_mckp_exact(list(i // 3 ORDER BY i), list(((i * 7) % 11)::DOUBLE ORDER BY i),
+                          list([(i % 3)::DOUBLE] ORDER BY i), [900.0]) AS r FROM range(0, 30000) t(i));
+----
+optimal	exact
+
+# ── aliases and descriptions ─────────────────────────────────────────────────
+
+query I
+SELECT count(*) FROM (VALUES ('greedy_incremental'), ('lp_rounding'), ('exact'), ('best_of')) t(m)
+WHERE NOT EXISTS (SELECT 1 FROM duckdb_functions() WHERE function_name = 'opt_mckp_' || m)
+   OR NOT EXISTS (SELECT 1 FROM duckdb_functions() WHERE function_name = 'anofox_optimize_mckp_' || m);
+----
+0
+
+query I
+SELECT opt_mckp_lp_rounding([1, 1, 2, 2], [0.0, 3.0, 0.0, 4.0], [[0.0], [2.0], [0.0], [3.0]], [4.0])
+     = anofox_optimize_mckp_lp_rounding([1, 1, 2, 2], [0.0, 3.0, 0.0, 4.0], [[0.0], [2.0], [0.0], [3.0]], [4.0]);
+----
+true
+
+# Every name, short and canonical, carries the full description; the weak
+# member says so, and the solver members name the time-limit caveat.
+query I
+SELECT count(*) FROM duckdb_functions()
+WHERE regexp_matches(function_name, '^(opt|anofox_optimize)_mckp_') AND (description IS NULL OR length(description) < 200);
+----
+0
+
+query I
+SELECT count(DISTINCT function_name) FROM duckdb_functions()
+WHERE regexp_matches(function_name, '^(opt|anofox_optimize)_mckp_(greedy_incremental)$') AND contains(description, 'weak');
+----
+2
+
+query I
+SELECT count(DISTINCT function_name) FROM duckdb_functions()
+WHERE regexp_matches(function_name, '^(opt|anofox_optimize)_mckp_(exact|best_of)$')
+  AND contains(description, 'anofox_optimize_time_limit') AND contains(description, 'differ between machines');
+----
+4
+
+query TT
+SELECT function_name, tags['anofox.output'] FROM duckdb_functions()
+WHERE function_name IN ('opt_mckp_by', 'opt_mckp_objectives_by') ORDER BY 1;
+----
+opt_mckp_by	choice
+opt_mckp_objectives_by	summary
+
+# ── the long form's own errors ───────────────────────────────────────────────
+
+statement ok
+CREATE TABLE opts AS SELECT * FROM (VALUES ('north', 'none', 0.0, 0.0, 0.0), ('north', 'tv', 9.0, 4.0, 1.0),
+    ('south', 'none', 0.0, 0.0, 0.0), ('south', 'tv', 7.0, 3.0, 2.0), ('south', 'web', 5.0, 1.0, 0.0))
+    t(region, channel, lift, spend, staff);
+
+statement error
+SELECT * FROM opt_mckp_by('opts', 'region', 'channel', 'lift', 'spend');
+----
+budget
+
+statement error
+SELECT * FROM opt_mckp_by('opts', 'region', 'channel', 'lift', ['spend', 'staff'], budget := 5);
+----
+one budget per cost column
+
+statement error
+SELECT * FROM opt_mckp_by('(SELECT * FROM opts UNION ALL SELECT * FROM opts)', 'region', 'channel', 'lift', 'spend', budget := 5);
+----
+appears more than once
+
+statement error
+SELECT * FROM opt_mckp_by('opts', 'region', 'channel', 'lift', 'spend', budget := 5, algorithms := ['greedy']);
+----
+unknown algorithm
+
+# The long form: columns, and one row per option.
+query TT
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM opt_mckp_by('opts', 'region', 'channel', 'lift', 'spend', budget := 5));
+----
+model_id	VARCHAR
+unit	VARCHAR
+option	VARCHAR
+value	DOUBLE
+cost	DOUBLE[]
+budget	DOUBLE[]
+selected	BOOLEAN
+status	VARCHAR
+violated	VARCHAR
+guarantee	VARCHAR
+bound	DOUBLE
+gap	DOUBLE
+row_order	BIGINT
+
+query TTRT
+SELECT unit, option, value, selected FROM opt_mckp_by('opts', 'region', 'channel', 'lift', 'spend', budget := 5) ORDER BY row_order;
+----
+north	none	0.0	false
+north	tv	9.0	true
+south	none	0.0	false
+south	tv	7.0	false
+south	web	5.0	true
+
+# Two budgets, and groups: each group is its own instance.
+query TTTT
+SELECT site, model_id, unit, option FROM opt_mckp_by('(SELECT *, ''a'' AS site FROM opts UNION ALL SELECT *, ''b'' FROM opts WHERE region = ''south'')',
+    'region', 'channel', 'lift', ['spend', 'staff'], budget := [5, 1], group_col := 'site') WHERE selected ORDER BY row_order;
+----
+a	best_of	north	tv
+a	best_of	south	web
+b	best_of	south	web

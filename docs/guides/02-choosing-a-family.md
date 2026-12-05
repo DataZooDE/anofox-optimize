@@ -100,6 +100,25 @@ opt_matrix_from_triples(list(from_idx), list(to_idx), list(value), n, index_base
 keeping the last one. See [Working With Your Tables](03-working-with-your-tables.md).
 
 <!-- family:mckp -->
+### One option per unit, shared budgets — `mckp_*`
+
+| Shape | You are choosing | Family |
+|---|---|---|
+| One of several options per unit, under one or more shared budgets | which option each unit takes | `mckp_*` |
+
+A spend level per region, a lever per warehouse, a service level per shipment
+group. `knapsack_*` would choose items independently, so it could take two
+levels for one region or none; `mckp_*` takes exactly one per unit. Give a unit
+an explicit "do nothing" option (value 0, cost 0) if it may stay as it is.
+
+- `mckp_greedy_incremental` is the deliberately weak baseline (the classical LP
+  greedy: it stops at the first upgrade that does not fit).
+- `mckp_exact` is a DP for one budget with whole-number costs, otherwise a MIP,
+  refused above 20000 options; `mckp_best_of` still answers there.
+- `shadow_price` is the LP relaxation's dual per budget, not the integer plan's
+  marginal value.
+
+See [the mckp guide](families/mckp.md).
 <!-- /family:mckp -->
 
 <!-- family:lotsize -->

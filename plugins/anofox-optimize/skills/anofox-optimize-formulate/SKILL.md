@@ -220,6 +220,32 @@ SELECT opt_portfolio_best_of([0.10, 0.08, 0.12], [0.04, 0.006, 0.01,  0.006, 0.0
 ```
 
 <!-- family:mckp -->
+### One option per unit under shared budgets — `mckp_*`
+
+```text
+opt_mckp_<member>(unit BIGINT[], value DOUBLE[], cost DOUBLE[][], budget DOUBLE[])
+  -> STRUCT(chosen BOOLEAN[], total_value DOUBLE, total_cost DOUBLE[], shadow_price DOUBLE[],
+            status VARCHAR, violated VARCHAR, guarantee VARCHAR, bound DOUBLE, gap DOUBLE)
+```
+
+The recipe: one entry per **option**; `unit[i]` says which unit it belongs to,
+`cost[i]` has one entry per budget (`>= 0`). Every unit takes **exactly one**
+option and value is maximized with each budget's chosen costs, summed in option
+order, within the budget. If a unit may also do nothing, add a `none` option
+with value 0 and cost 0, or the cheapest option is forced. Members:
+`opt_mckp_greedy_incremental` (deliberately weak: the classical LP greedy,
+stops at the first upgrade that does not fit), `opt_mckp_lp_rounding`,
+`opt_mckp_exact` (DP for one budget with whole-number costs, otherwise a MIP
+refused above 20000 options; at the time limit the answer is 'feasible' and
+can differ between machines), `opt_mckp_best_of`. `shadow_price` is the LP relaxation's dual per budget, not the
+integer plan's marginal value. No plan fits: `status = 'infeasible'`, no plan,
+`violated = 'budget[k]'`.
+
+```sql
+SELECT opt_mckp_best_of([1, 1, 1, 2, 2], [0.0, 5.0, 8.0, 0.0, 4.0],
+                        [[0.0, 0.0], [3.0, 1.0], [5.0, 2.0], [0.0, 0.0], [2.0, 1.0]], [6.0, 2.0]) AS r;
+-- unit 1 takes its middle option, unit 2 its second: value 9, costs [5, 2]
+```
 <!-- /family:mckp -->
 
 <!-- family:lotsize -->
