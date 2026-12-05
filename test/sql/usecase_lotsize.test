@@ -1,0 +1,190 @@
+# name: test/sql/usecase_lotsize.test
+# description: use case, capacitated lot sizing: a bakery's oven plan, proven optimal by an independent SQL DP
+# group: [anofox_optimize]
+
+require anofox_optimize
+
+# ══ 41a: a bakery, 3 items x 6 days x 1 oven, with a short oven day 3 ═════════
+#
+# Bread, cake and rolls are baked in trays of 10 (lot_multiple). Every bake run costs a setup (cleaning, heating)
+# and takes setup minutes of oven time; a loaf takes one oven minute. Day 3 the oven runs only 60 minutes (a
+# maintenance window), which cannot bake day 3's 90 units, so some of it must be baked ahead and held.
+
+statement ok
+CREATE TABLE bk_demand AS SELECT * FROM (VALUES
+ ('bread', 1, 30.0), ('bread', 2, 20.0), ('bread', 3, 40.0), ('bread', 4, 20.0), ('bread', 5, 30.0), ('bread', 6, 20.0),
+ ('cake',  1, 10.0), ('cake',  2, 10.0), ('cake',  3, 20.0), ('cake',  4, 10.0), ('cake',  5, 10.0), ('cake',  6, 10.0),
+ ('rolls', 1, 20.0), ('rolls', 2, 20.0), ('rolls', 3, 30.0), ('rolls', 4, 10.0), ('rolls', 5, 20.0), ('rolls', 6, 20.0))
+ t(item, period, qty);
+
+statement ok
+CREATE TABLE bk_items AS SELECT * FROM (VALUES
+ ('bread', 0.5, 60.0, 20.0, 10.0), ('cake', 1.0, 80.0, 25.0, 10.0), ('rolls', 0.4, 50.0, 15.0, 10.0))
+ t(item, holding_cost, setup_cost, setup_time, lot_multiple);
+
+statement ok
+CREATE TABLE bk_usage AS SELECT item, 'oven' AS resource, 1.0 AS time_per_unit FROM bk_items;
+
+statement ok
+CREATE TABLE bk_capacity AS SELECT 'oven' AS resource, p AS period,
+       CASE WHEN p = 3 THEN 60.0 ELSE 140.0 END AS available FROM range(1, 7) r(p);
+
+# ── the optimum, independently: a DP over the tray inventories ───────────────
+# State after day t: the trays of bread, cake and rolls in stock. A day's decision is the trays of each item to
+# bake; it is allowed when every stock stays >= 0, the oven load (minutes per loaf * loaves + a setup's minutes
+# for each item baked) fits the day, and no stock exceeds what is still due later (a lot larger than that could
+# be cut without raising any cost, as holding costs are positive). The DP keeps the cheapest cost per state, so
+# its minimum on day 6 is the optimum over EVERY plan in trays -- not only zero-inventory plans -- which is the
+# model, since lot_multiple = 10 makes every lot a whole number of trays.
+
+statement ok
+CREATE TABLE bk_step AS
+SELECT t, item, need, coalesce(sum(need) OVER (PARTITION BY item ORDER BY t DESC
+                                              ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS later,
+       lot, h, k, st, u, cap
+FROM (SELECT d.period AS t, d.item, (d.qty / i.lot_multiple)::INT AS need, i.lot_multiple AS lot,
+             i.holding_cost AS h, i.setup_cost AS k, i.setup_time AS st, us.time_per_unit AS u, c.available AS cap
+      FROM bk_demand d JOIN bk_items i USING (item) JOIN bk_usage us USING (item)
+      JOIN bk_capacity c ON c.period = d.period);
+
+statement ok
+CREATE TABLE bk_dp(t INT, b INT, c INT, r INT, cost DOUBLE);
+
+statement ok
+INSERT INTO bk_dp VALUES (0, 0, 0, 0, 0);
+
+statement ok
+CREATE MACRO bk_bake(s_inv, item_, t_) AS TABLE
+SELECT x, s_inv + x - need AS inv, CASE WHEN x > 0 THEN k ELSE 0 END + h * lot * (s_inv + x - need) AS cost,
+       u * lot * x + CASE WHEN x > 0 THEN st ELSE 0 END AS load, cap
+FROM bk_step, range(0, 40) xs(x)
+WHERE item = item_ AND t = t_ AND s_inv + x >= need AND s_inv + x - need <= later;
+
+loop day 1 7
+
+statement ok
+INSERT INTO bk_dp
+SELECT ${day}, b.inv, c.inv, r.inv, min(s.cost + b.cost + c.cost + r.cost)
+FROM bk_dp s, LATERAL bk_bake(s.b, 'bread', ${day}) b, LATERAL bk_bake(s.c, 'cake', ${day}) c,
+     LATERAL bk_bake(s.r, 'rolls', ${day}) r
+WHERE s.t = ${day} - 1 AND b.load + c.load + r.load <= b.cap
+GROUP BY ALL;
+
+endloop
+
+query I
+SELECT min(cost) FROM bk_dp WHERE t = 6;
+----
+693.0
+
+# ── every member, through the producer ───────────────────────────────────────
+
+statement ok
+CREATE TABLE bk_plan AS
+SELECT * FROM opt_lotsize_by('bk_demand', 'bk_items', 'bk_usage', 'bk_capacity',
+                             algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of']);
+
+statement ok
+CREATE TABLE bk_obj AS
+SELECT * FROM opt_lotsize_objectives_by('bk_demand', 'bk_items', 'bk_usage', 'bk_capacity',
+                                        algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of']);
+
+# exact and best_of reach the DP's optimum and say it is proven.
+query TTT
+SELECT model_id, value, guarantee FROM bk_obj JOIN (SELECT DISTINCT model_id, guarantee FROM bk_plan) USING (model_id)
+WHERE metric = 'total_cost' AND model_id IN ('exact', 'best_of') ORDER BY model_id;
+----
+best_of	693.0	exact
+exact	693.0	exact
+
+# lot_for_lot, the deliberately weak member, is at least 20% worse than the optimum.
+query I
+SELECT value >= 1.2 * (SELECT min(cost) FROM bk_dp WHERE t = 6) FROM bk_obj
+WHERE metric = 'total_cost' AND model_id = 'lot_for_lot';
+----
+true
+
+# Nobody beats the proven optimum, and the uncapacitated Wagner-Whitin cost is a lower bound on it: anofox-inventory's
+# inv_wagner_whitin on each item alone (bread 200, cake 230, rolls 152, derived by hand from the same costs) sums to
+# 582, below 693 -- the short oven day costs the bakery 111.
+query I
+SELECT count(*) FROM bk_obj WHERE metric = 'total_cost' AND value < 693.0;
+----
+0
+
+query I
+SELECT 200.0 + 230.0 + 152.0 <= value FROM bk_obj WHERE metric = 'total_cost' AND model_id = 'exact';
+----
+true
+
+# ── every plan is feasible ───────────────────────────────────────────────────
+# The oven load of each day: per item, minutes per loaf * loaves + the setup minutes when it bakes, summed in item
+# order with list_sum in doubles -- within the day's minutes, with no tolerance.
+query I
+SELECT count(*) FROM (
+  SELECT p.model_id, p.period,
+         list_sum(list(u.time_per_unit * p.production + CASE WHEN p.setup THEN i.setup_time ELSE 0 END
+                       ORDER BY p.item)) AS load, any_value(c.available) AS available
+  FROM bk_plan p JOIN bk_items i USING (item) JOIN bk_usage u USING (item)
+  JOIN bk_capacity c ON c.resource = u.resource AND c.period = p.period
+  GROUP BY ALL) WHERE load > available;
+----
+0
+
+# Inventory balance holds row by row, nothing is backlogged, lots are whole trays and a lot means a setup.
+query I
+SELECT count(*) FROM (
+  SELECT *, coalesce(lag(inventory) OVER (PARTITION BY model_id, item ORDER BY period), 0) AS before FROM bk_plan)
+WHERE inventory <> before + production - demand OR inventory < 0 OR backlog <> 0
+   OR production % 10 <> 0 OR setup <> (production > 0) OR status <> 'feasible' AND status <> 'optimal';
+----
+0
+
+# The optimum bakes ahead of the short day: some stock is held into day 3.
+query I
+SELECT sum(inventory) > 0 FROM bk_plan WHERE model_id = 'exact' AND period = 2;
+----
+true
+
+# ── a holiday order nobody can bake in time ──────────────────────────────────
+# 200 extra cakes for day 3. Days 1-3 offer 340 oven minutes against 400 loaves due by then, so no plan meets the
+# demand: with backlog forbidden (no backlog_cost) every member says infeasible and names the oven on day 3.
+
+statement ok
+CREATE TABLE bk_holiday AS
+SELECT item, period, qty + CASE WHEN item = 'cake' AND period = 3 THEN 200.0 ELSE 0.0 END AS qty FROM bk_demand;
+
+query TTTI
+SELECT model_id, status, violated, count(*) FILTER (WHERE production IS NOT NULL)
+FROM opt_lotsize_by('bk_holiday', 'bk_items', 'bk_usage', 'bk_capacity',
+                    algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of'])
+GROUP BY ALL ORDER BY model_id;
+----
+best_of	infeasible	capacity[oven,p3]	0
+exact	infeasible	capacity[oven,p3]	0
+lot_for_lot	infeasible	capacity[oven,p3]	0
+silver_meal_capacitated	infeasible	capacity[oven,p3]	0
+
+# With a backlog cost the cakes are delivered late instead; the balance then carries the backlog, and it is cleared
+# by the end of the horizon (demand is never dropped).
+statement ok
+CREATE TABLE bk_late AS
+SELECT * FROM opt_lotsize_by('bk_holiday', 'bk_items', 'bk_usage', 'bk_capacity', backlog_cost := 2.0,
+                             algorithms := ['exact']);
+
+query TT
+SELECT DISTINCT status, guarantee FROM bk_late;
+----
+optimal	exact
+
+query I
+SELECT count(*) FROM (
+  SELECT *, coalesce(lag(inventory - backlog) OVER (PARTITION BY item ORDER BY period), 0) AS before FROM bk_late)
+WHERE inventory - backlog <> before + production - demand OR (period = 6 AND backlog <> 0);
+----
+0
+
+query I
+SELECT sum(backlog) > 0 FROM bk_late WHERE item = 'cake';
+----
+true
