@@ -203,6 +203,25 @@ FROM opt_mckp_by('spend_levels', 'region', 'level', 'lift', 'spend', budget := 1
 <!-- /family:mckp -->
 
 <!-- family:lotsize -->
+### A production plan against a short oven day
+
+```sql
+SELECT model_id, item, period, demand, production, setup, inventory
+FROM opt_lotsize_by('lot_demand', 'lot_items', 'lot_usage', 'lot_capacity',
+                    algorithms := ['lot_for_lot', 'best_of'])
+WHERE item = 'bread' ORDER BY row_order;
+```
+
+`best_of` runs `exact` (MIP; `anofox_optimize_time_limit` applies) and both
+heuristics. `exact` is refused above 5000 variables; `best_of` then returns the
+better heuristic plan with guarantee `'heuristic'`. Pass `backlog_cost := ...`
+to allow late delivery instead of an `'infeasible'` result.
+
+With uncertain demand, give one demand row per scenario and name the column
+with `scenario_col := 'scenario'`: the plan's production is shared, its
+inventory and backlog come per scenario, and the cost is the mean. The plan is
+optimal for those scenarios, not for the distribution, so use enough of them,
+and allow a backlog cost unless every scenario must be met on time.
 <!-- /family:lotsize -->
 
 <!-- family:transport -->

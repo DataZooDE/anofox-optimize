@@ -127,6 +127,21 @@ FROM range(1, 16) a(r), range(0, 4) b(l);
 -- /family:mckp
 
 -- family:lotsize
+-- lot_demand(item, period, qty), lot_items(item, holding_cost, setup_cost, setup_time, lot_multiple),
+-- lot_usage(item, resource, time_per_unit), lot_capacity(resource, period, available): a bakery, 3 items x 6 days,
+-- one oven that runs only 60 minutes on day 3 (test/sql/usecase_lotsize.test proves the optimum, 693).
+CREATE TABLE lot_demand AS
+SELECT * FROM (VALUES
+ ('bread', 1, 30.0), ('bread', 2, 20.0), ('bread', 3, 40.0), ('bread', 4, 20.0), ('bread', 5, 30.0), ('bread', 6, 20.0),
+ ('cake',  1, 10.0), ('cake',  2, 10.0), ('cake',  3, 20.0), ('cake',  4, 10.0), ('cake',  5, 10.0), ('cake',  6, 10.0),
+ ('rolls', 1, 20.0), ('rolls', 2, 20.0), ('rolls', 3, 30.0), ('rolls', 4, 10.0), ('rolls', 5, 20.0), ('rolls', 6, 20.0))
+       AS t(item, period, qty);
+CREATE TABLE lot_items AS
+SELECT * FROM (VALUES ('bread', 0.5, 60.0, 20.0, 10.0), ('cake', 1.0, 80.0, 25.0, 10.0), ('rolls', 0.4, 50.0, 15.0, 10.0))
+       AS t(item, holding_cost, setup_cost, setup_time, lot_multiple);
+CREATE TABLE lot_usage AS SELECT item, 'oven' AS resource, 1.0 AS time_per_unit FROM lot_items;
+CREATE TABLE lot_capacity AS
+SELECT 'oven' AS resource, p AS period, CASE WHEN p = 3 THEN 60.0 ELSE 140.0 END AS available FROM range(1, 7) r(p);
 -- /family:lotsize
 
 -- family:transport

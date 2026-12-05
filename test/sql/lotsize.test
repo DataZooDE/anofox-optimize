@@ -1,0 +1,460 @@
+# name: test/sql/lotsize.test
+# description: capacitated lot sizing (lotsize_*): validation, spread, limits, aliases, duals, catalog
+# group: [anofox_optimize]
+
+require anofox_optimize
+
+# itm(): one item struct with the defaults the family documents (no setup time, no lot rules, no initial
+# inventory, backlog forbidden).
+statement ok
+CREATE MACRO itm(h, k, st := 0.0, mn := 0.0, mx := NULL, m := 0.0, i0 := 0.0, b := NULL) AS
+{'holding_cost': h, 'setup_cost': k, 'setup_time': st, 'min_lot': mn, 'max_lot': mx, 'lot_multiple': m,
+ 'initial_inventory': i0, 'backlog_cost': b};
+
+# ── the catalog ──────────────────────────────────────────────────────────────
+
+query I
+SELECT count(DISTINCT function_name) FROM duckdb_functions()
+WHERE function_name IN ('anofox_optimize_lotsize_lot_for_lot', 'anofox_optimize_lotsize_silver_meal_capacitated',
+                        'anofox_optimize_lotsize_exact', 'anofox_optimize_lotsize_best_of',
+                        'opt_lotsize_lot_for_lot', 'opt_lotsize_silver_meal_capacitated',
+                        'opt_lotsize_exact', 'opt_lotsize_best_of',
+                        'anofox_optimize_lotsize_by', 'anofox_optimize_lotsize_objectives_by',
+                        'opt_lotsize_by', 'opt_lotsize_objectives_by');
+----
+12
+
+# Every member: documented, tagged, an opt_ alias that points at the canonical name, the same parameters.
+query I
+SELECT count(*) FROM duckdb_functions()
+WHERE function_name LIKE '%lotsize%'
+  AND (coalesce(description, '') = '' OR tags['anofox.family'] <> 'optimize' OR len(examples) = 0
+       OR coalesce(tags['anofox.requires'], '') = '' OR coalesce(tags['anofox.assumes'], '') = '');
+----
+0
+
+query TT
+SELECT function_name, alias_of FROM duckdb_functions()
+WHERE function_name LIKE 'opt\_lotsize\_%' ESCAPE '\' AND function_type = 'scalar' ORDER BY 1;
+----
+opt_lotsize_best_of	anofox_optimize_lotsize_best_of
+opt_lotsize_exact	anofox_optimize_lotsize_exact
+opt_lotsize_lot_for_lot	anofox_optimize_lotsize_lot_for_lot
+opt_lotsize_silver_meal_capacitated	anofox_optimize_lotsize_silver_meal_capacitated
+
+query I
+SELECT DISTINCT parameters FROM duckdb_functions() WHERE function_name LIKE '%lotsize\_%' ESCAPE '\'
+  AND function_type = 'scalar';
+----
+[demand, items, usage, capacity, bom]
+
+query TT
+SELECT function_name, tags['anofox.output'] FROM duckdb_functions()
+WHERE function_name LIKE '%lotsize%by' AND tags['anofox.contract'] IS NOT NULL ORDER BY 1;
+----
+anofox_optimize_lotsize_by	plan
+anofox_optimize_lotsize_objectives_by	summary
+opt_lotsize_by	plan
+opt_lotsize_objectives_by	summary
+
+# The descriptions do not overclaim: the weak member says so, exact names its limit, the heuristics say they can
+# fail where exact does not, every member says what capacity_dual is.
+query I
+SELECT count(*) FROM duckdb_functions() WHERE function_name = 'opt_lotsize_lot_for_lot'
+  AND contains(description, 'weakest');
+----
+1
+
+query I
+SELECT count(*) FROM duckdb_functions() WHERE function_name = 'opt_lotsize_exact'
+  AND contains(description, '5000 variables') AND contains(description, 'refused');
+----
+1
+
+query I
+SELECT count(*) FROM duckdb_functions() WHERE function_name LIKE 'opt\_lotsize\_%' ESCAPE '\'
+  AND function_type = 'scalar' AND NOT contains(description, 'setups fixed');
+----
+0
+
+# ── a hand-checked instance ──────────────────────────────────────────────────
+# One item, demand 10 per period, setup 100, holding 1, no capacity pressure. One setup in period 1 costs
+# 100 + 20 + 10 = 130; two setups cost at least 200; lot-for-lot sets up three times: 300.
+
+query TTTTT
+SELECT r.total_cost, r.setup_cost, r.holding_cost, r.production, r.status
+FROM (SELECT opt_lotsize_exact([[[10.0, 10.0, 10.0]]], [itm(1.0, 100.0)], [[1.0]], [[1000.0, 1000.0, 1000.0]], [])
+      AS r);
+----
+130.0	100.0	30.0	[[30.0, 0.0, 0.0]]	optimal
+
+# Spread: lot-for-lot pays three setups; Silver-Meal extends the lot while the cost per period falls and finds
+# the single setup here.
+query TTT
+SELECT r.total_cost, r.setup, r.guarantee
+FROM (SELECT opt_lotsize_lot_for_lot([[[10.0, 10.0, 10.0]]], [itm(1.0, 100.0)], [[1.0]], [[1000.0, 1000.0, 1000.0]], [])
+      AS r);
+----
+300.0	[[true, true, true]]	heuristic
+
+query TT
+SELECT r.total_cost, r.guarantee
+FROM (SELECT opt_lotsize_silver_meal_capacitated([[[10.0, 10.0, 10.0]]], [itm(1.0, 100.0)], [[1.0]],
+                                                 [[1000.0, 1000.0, 1000.0]], []) AS r);
+----
+130.0	heuristic
+
+# A tight last period: 30 units due in period 3, which can make only 20. Both heuristics place the lot in
+# period 3 and pull the 10 that do not fit into period 2 (two setups: 210); exact makes all 30 in period 2 (130).
+query TTT
+SELECT m, r.total_cost, r.production FROM (
+  SELECT 'lot_for_lot' AS m, opt_lotsize_lot_for_lot([[[0.0, 0.0, 30.0]]], [itm(1.0, 100.0)], [[1.0]], [[100.0, 100.0, 20.0]], []) AS r
+  UNION ALL SELECT 'silver_meal', opt_lotsize_silver_meal_capacitated([[[0.0, 0.0, 30.0]]], [itm(1.0, 100.0)], [[1.0]], [[100.0, 100.0, 20.0]], [])
+  UNION ALL SELECT 'exact', opt_lotsize_exact([[[0.0, 0.0, 30.0]]], [itm(1.0, 100.0)], [[1.0]], [[100.0, 100.0, 20.0]], [])
+  UNION ALL SELECT 'best_of', opt_lotsize_best_of([[[0.0, 0.0, 30.0]]], [itm(1.0, 100.0)], [[1.0]], [[100.0, 100.0, 20.0]], [])
+) ORDER BY m;
+----
+best_of	130.0	[[0.0, 30.0, 0.0]]
+exact	130.0	[[0.0, 30.0, 0.0]]
+lot_for_lot	210.0	[[0.0, 10.0, 20.0]]
+silver_meal	210.0	[[0.0, 10.0, 20.0]]
+
+# Lot rules: a lot is a multiple of lot_multiple, at least min_lot, at most max_lot.
+query TT
+SELECT r.production, r.inventory FROM (
+  SELECT opt_lotsize_lot_for_lot([[[7.0, 7.0]]], [itm(1.0, 10.0, m := 5.0, mn := 15.0)], [[1.0]], [[100.0, 100.0]], []) AS r);
+----
+[[15.0, 0.0]]	[[[8.0, 1.0]]]
+
+query TT
+SELECT r.production, r.total_cost FROM (
+  SELECT opt_lotsize_exact([[[7.0, 7.0]]], [itm(1.0, 10.0, m := 5.0, mx := 10.0)], [[1.0]], [[100.0, 100.0]], []) AS r);
+----
+[[10.0, 5.0]]	24.0
+
+# Setup time takes capacity on every resource the item uses, and only there: 10 units + 3 setup on r1 (13 of 20);
+# r2 is used at 0.5 per unit, so 5 + 3 of 20 there, and nothing on a resource the item does not use.
+query T
+SELECT opt_lotsize_exact([[[10.0]]], [itm(1.0, 1.0, st := 3.0)], [[1.0, 0.0]], [[20.0], [20.0]], []).utilization;
+----
+[[0.65], [0.0]]
+
+query T
+SELECT opt_lotsize_exact([[[10.0]]], [itm(1.0, 1.0, st := 3.0)], [[1.0, 0.5]], [[20.0], [20.0]], []).utilization;
+----
+[[0.65], [0.4]]
+
+# Initial inventory covers the first demand.
+query T
+SELECT opt_lotsize_exact([[[10.0, 10.0]]], [itm(1.0, 100.0, i0 := 15.0)], [[1.0]], [[100.0, 100.0]], []).production;
+----
+[[0.0, 5.0]]
+
+# ── the capacity dual: LP with the setups fixed ──────────────────────────────
+# 30 due in period 2, which makes only 20: two setups (cost 20) beat one setup with 30 held (10 + 30). With both
+# setups fixed, one more unit of period-2 capacity saves one unit held for one period: dual 1; period 1 is slack.
+query TTT
+SELECT r.total_cost, r.production, r.capacity_dual
+FROM (SELECT opt_lotsize_exact([[[0.0, 30.0]]], [itm(1.0, 10.0)], [[1.0]], [[100.0, 20.0]], []) AS r);
+----
+30.0	[[10.0, 20.0]]	[[0.0, 1.0]]
+
+# ...and it is the cost change for +1 capacity at those setups.
+query T
+SELECT opt_lotsize_exact([[[0.0, 30.0]]], [itm(1.0, 10.0)], [[1.0]], [[100.0, 21.0]], []).total_cost;
+----
+29.0
+
+# ── infeasible, and backlog ──────────────────────────────────────────────────
+# 50 due in period 2, which makes 20; period 1 has no capacity at all (a setup there would need 5). No plan:
+# every member says infeasible, names the capacity row that needs the most slack, and returns no plan.
+query TTTTT
+SELECT m, r.status, r.violated, r.production IS NULL AND r.total_cost IS NULL, r.guarantee FROM (
+  SELECT 'lot_for_lot' AS m, opt_lotsize_lot_for_lot([[[0.0, 50.0]]], [itm(1.0, 10.0, st := 5.0)], [[1.0]], [[0.0, 20.0]], []) AS r
+  UNION ALL SELECT 'silver_meal', opt_lotsize_silver_meal_capacitated([[[0.0, 50.0]]], [itm(1.0, 10.0, st := 5.0)], [[1.0]], [[0.0, 20.0]], [])
+  UNION ALL SELECT 'exact', opt_lotsize_exact([[[0.0, 50.0]]], [itm(1.0, 10.0, st := 5.0)], [[1.0]], [[0.0, 20.0]], [])
+  UNION ALL SELECT 'best_of', opt_lotsize_best_of([[[0.0, 50.0]]], [itm(1.0, 10.0, st := 5.0)], [[1.0]], [[0.0, 20.0]], [])
+) ORDER BY m;
+----
+best_of	infeasible	capacity[r1,p2]	true	exact
+exact	infeasible	capacity[r1,p2]	true	exact
+lot_for_lot	infeasible	capacity[r1,p2]	true	exact
+silver_meal	infeasible	capacity[r1,p2]	true	exact
+
+# With a backlog cost the shortfall is backlogged: produced in period 3, delivered late.
+query TTTT
+SELECT r.status, r.production, r.backlog, r.backlog_cost FROM (
+  SELECT opt_lotsize_exact([[[0.0, 50.0, 0.0]]], [itm(1.0, 10.0, b := 2.0)], [[1.0]], [[20.0, 20.0, 20.0]], []) AS r);
+----
+optimal	[[20.0, 20.0, 10.0]]	[[[0.0, 10.0, 0.0]]]	20.0
+
+# ── refused above the limit ──────────────────────────────────────────────────
+# 3 items x 700 periods is over 5000 variables: exact refuses (every other field NULL); best_of still plans.
+query TTTT
+SELECT r.guarantee, r.status IS NULL, r.production IS NULL, r.total_cost IS NULL
+FROM (SELECT opt_lotsize_exact([[[5.0 FOR t IN range(700)] FOR i IN range(3)]],
+                               [itm(1.0, 50.0), itm(1.0, 50.0), itm(1.0, 50.0)], [[1.0], [1.0], [1.0]],
+                               [[100.0 FOR t IN range(700)]], []) AS r);
+----
+refused	true	true	true
+
+query TT
+SELECT r.guarantee, r.status
+FROM (SELECT opt_lotsize_best_of([[[5.0 FOR t IN range(700)] FOR i IN range(3)]],
+                                 [itm(1.0, 50.0), itm(1.0, 50.0), itm(1.0, 50.0)], [[1.0], [1.0], [1.0]],
+                                 [[100.0 FOR t IN range(700)]], []) AS r);
+----
+heuristic	feasible
+
+# ── aliases ──────────────────────────────────────────────────────────────────
+
+query I
+SELECT opt_lotsize_silver_meal_capacitated([[[5.0, 0.0, 9.0]]], [itm(0.5, 20.0)], [[2.0]], [[30.0, 30.0, 30.0]], [])
+     IS NOT DISTINCT FROM anofox_optimize_lotsize_silver_meal_capacitated([[[5.0, 0.0, 9.0]]], [itm(0.5, 20.0)], [[2.0]],
+                                                       [[30.0, 30.0, 30.0]], []);
+----
+true
+
+query I
+SELECT opt_lotsize_best_of([[[5.0, 0.0, 9.0]]], [itm(0.5, 20.0)], [[2.0]], [[30.0, 30.0, 30.0]], NULL)
+     IS NOT DISTINCT FROM anofox_optimize_lotsize_best_of([[[5.0, 0.0, 9.0]]], [itm(0.5, 20.0)], [[2.0]], [[30.0, 30.0, 30.0]], []);
+----
+true
+
+# A NULL demand, items, usage or capacity is a NULL result; a NULL bom means no BOM.
+query I
+SELECT opt_lotsize_exact(NULL, [itm(1.0, 1.0)], [[1.0]], [[1.0]], []) IS NULL;
+----
+true
+
+# ── validation: each a clear error ───────────────────────────────────────────
+
+statement error
+SELECT opt_lotsize_exact([[[-1.0]]], [itm(1.0, 1.0)], [[1.0]], [[10.0]], []);
+----
+demand must be finite and >= 0
+
+statement error
+SELECT opt_lotsize_exact([[['inf'::DOUBLE]]], [itm(1.0, 1.0)], [[1.0]], [[10.0]], []);
+----
+demand must be finite and >= 0
+
+statement error
+SELECT opt_lotsize_exact([[[NULL, 1.0]]], [itm(1.0, 1.0)], [[1.0]], [[10.0, 10.0]], []);
+----
+demand has a NULL
+
+statement error
+SELECT opt_lotsize_exact([[[1.0, 1.0]]], [itm(1.0, 1.0)], [[1.0]], [[10.0, NULL]], []);
+----
+A missing capacity is an error, never 0
+
+statement error
+SELECT opt_lotsize_exact([[[1.0, 1.0]]], [itm(1.0, 1.0)], [[1.0]], [[10.0]], []);
+----
+capacity row 1 has 1 periods, demand has 2
+
+statement error
+SELECT opt_lotsize_exact([[[1.0], [1.0]]], [itm(1.0, 1.0)], [[1.0]], [[10.0]], []);
+----
+demand scenario 1 has 2 items, items has 1
+
+statement error
+SELECT opt_lotsize_exact([[[1.0]]], [itm(1.0, 1.0)], [[1.0, 1.0]], [[10.0]], []);
+----
+usage row 1 has 2 resources, capacity has 1
+
+statement error
+SELECT opt_lotsize_exact([[[1.0]]], [itm(-1.0, 1.0)], [[1.0]], [[10.0]], []);
+----
+holding_cost must be finite and >= 0
+
+statement error
+SELECT opt_lotsize_exact([[[1.0]]], [itm(NULL, 1.0)], [[1.0]], [[10.0]], []);
+----
+holding_cost is NULL
+
+statement error
+SELECT opt_lotsize_exact([[[1.0]]], [itm(1.0, 1.0, mn := 10.0, mx := 5.0)], [[1.0]], [[10.0]], []);
+----
+max_lot 5 is below min_lot 10
+
+statement error
+SELECT opt_lotsize_exact([[[1.0]]], [itm(1.0, 1.0)], [[-1.0]], [[10.0]], []);
+----
+usage must be finite and >= 0
+
+statement error
+SELECT opt_lotsize_exact([], [], [], [], []);
+----
+demand needs at least one scenario
+
+# ── the producers: lotsize_by (plan) and lotsize_objectives_by (summary) ─────
+
+statement ok
+CREATE TABLE t_demand AS SELECT * FROM (VALUES ('a', 1, 10.0), ('a', 2, 10.0), ('b', 2, 4.0)) t(item, period, qty);
+
+# items_data needs only item, holding_cost, setup_cost; the other columns default (no setup time, no lot rules,
+# no initial inventory, backlog forbidden).
+statement ok
+CREATE TABLE t_items AS SELECT * FROM (VALUES ('a', 1.0, 100.0), ('b', 1.0, 1.0)) t(item, holding_cost, setup_cost);
+
+statement ok
+CREATE TABLE t_usage AS SELECT * FROM (VALUES ('a', 'line', 1.0), ('b', 'line', 1.0)) t(item, resource, time_per_unit);
+
+statement ok
+CREATE TABLE t_cap AS SELECT * FROM (VALUES ('line', 1, 50.0), ('line', 2, 50.0)) t(resource, period, available);
+
+query T
+SELECT string_agg(column_name, ', ') FROM (DESCRIBE SELECT * FROM opt_lotsize_by('t_demand', 't_items', 't_usage', 't_cap'));
+----
+model_id, item, period, demand, dependent_demand, production, setup, inventory, backlog, status, violated, guarantee, bound, gap, row_order
+
+query TTTTTTTT
+SELECT model_id, item, period, demand, production, setup, inventory, backlog
+FROM opt_lotsize_by('t_demand', 't_items', 't_usage', 't_cap', algorithms := ['exact']) ORDER BY row_order;
+----
+exact	a	1	10.0	20.0	true	10.0	0.0
+exact	a	2	10.0	0.0	false	0.0	0.0
+exact	b	1	0.0	0.0	false	0.0	0.0
+exact	b	2	4.0	4.0	true	0.0	0.0
+
+query TT
+SELECT metric, value FROM opt_lotsize_objectives_by('t_demand', 't_items', 't_usage', 't_cap', algorithms := ['exact'])
+ORDER BY row_order;
+----
+backlog_cost	0.0
+bound	111.0
+gap	0.0
+holding_cost	10.0
+proven_optimal	1.0
+setup_cost	101.0
+setups	2.0
+total_cost	111.0
+utilization[line,p1]	0.4
+utilization[line,p2]	0.08
+
+# A missing capacity row is an error, never 0.
+statement error
+SELECT * FROM opt_lotsize_by('t_demand', 't_items', 't_usage', '(SELECT * FROM t_cap WHERE period = 1)');
+----
+capacity_data has no row for resource 'line' in period 2
+
+statement error
+SELECT * FROM opt_lotsize_by('t_demand', '(SELECT * FROM t_items WHERE item = ''a'')',
+                             '(SELECT * FROM t_usage WHERE item = ''a'')', 't_cap');
+----
+item 'b' in demand_data is not in items_data
+
+statement error
+SELECT * FROM opt_lotsize_by('t_demand', '(FROM t_items UNION ALL FROM t_items)', 't_usage', 't_cap');
+----
+appears more than once in items_data
+
+statement error
+SELECT * FROM opt_lotsize_by('(FROM t_demand UNION ALL FROM t_demand)', 't_items', 't_usage', 't_cap');
+----
+appears more than once in demand_data
+
+statement error
+SELECT * FROM opt_lotsize_by('t_demand', 't_items', 't_usage', 't_cap', algorithms := ['wagner_whitin']);
+----
+unknown algorithm 'wagner_whitin'
+
+# backlog_cost := is the default for items whose own backlog_cost is NULL or missing: 20 due, capacity 5 + 5.
+query TT
+SELECT status, sum(backlog) FROM opt_lotsize_by('(SELECT ''a'' AS item, 2 AS period, 20.0 AS qty)', 't_items',
+    't_usage', '(SELECT ''line'' AS resource, p AS period, 5.0 AS available FROM range(1, 5) r(p))',
+    backlog_cost := 3.0, algorithms := ['exact']) GROUP BY status;
+----
+optimal	15.0
+
+# ── the BOM ──────────────────────────────────────────────────────────────────
+# Item 1 needs 2 of item 2 (lead time 0): item 2's dependent demand is twice item 1's production.
+query TT
+SELECT r.production, r.dependent_demand FROM (
+  SELECT opt_lotsize_exact([[[5.0, 5.0], [0.0, 0.0]]], [itm(1.0, 100.0), itm(1.0, 1.0)], [[1.0], [1.0]],
+                           [[100.0, 100.0]], [[0.0, 2.0], [0.0, 0.0]]) AS r);
+----
+[[10.0, 0.0], [20.0, 0.0]]	[[0.0, 0.0], [20.0, 0.0]]
+
+statement error
+SELECT opt_lotsize_exact([[[5.0], [0.0]]], [itm(1.0, 1.0), itm(1.0, 1.0)], [[1.0], [1.0]], [[100.0]],
+                         [[0.0, 2.0], [1.0, 0.0]]);
+----
+bom has a cycle
+
+statement error
+SELECT opt_lotsize_exact([[[5.0]]], [itm(1.0, 1.0)], [[1.0]], [[100.0]], [[1.0]]);
+----
+bom has a cycle: item 1 needs itself
+
+statement error
+SELECT opt_lotsize_exact([[[5.0], [0.0]]], [itm(1.0, 1.0), itm(1.0, 1.0)], [[1.0], [1.0]], [[100.0]], [[0.0, 2.0]]);
+----
+bom has 1 rows, items has 2
+
+statement error
+SELECT opt_lotsize_exact([[[5.0], [0.0]]], [itm(1.0, 1.0), itm(1.0, 1.0)], [[1.0], [1.0]], [[100.0]],
+                         [[0.0, -2.0], [0.0, 0.0]]);
+----
+bom quantity_per must be finite and >= 0
+
+# ── demand scenarios: production is first-stage, inventory and backlog are per scenario ──
+# One item, two equally likely scenarios: 10 units due in period 1, or in period 2. Making them in period 1 costs
+# the setup (10) plus holding them a period in the late scenario (10): 10 and 20, mean 15. Making them in period 2
+# costs 3 per unit late in the early scenario: mean 10 + 15 = 25; splitting pays two setups: 30.
+query TTTTT
+SELECT r.production, r.inventory, r.backlog, r.scenario_cost, r.total_cost
+FROM (SELECT opt_lotsize_exact([[[10.0, 0.0]], [[0.0, 10.0]]], [itm(1.0, 10.0, b := 3.0)], [[1.0]], [[100.0, 100.0]], [])
+      AS r);
+----
+[[10.0, 0.0]]	[[[0.0, 0.0]], [[10.0, 0.0]]]	[[[0.0, 0.0]], [[0.0, 0.0]]]	[10.0, 20.0]	15.0
+
+# Without a backlog cost every scenario is met on time, so the plan covers the largest: 20 in period 2, of which
+# the small scenario holds 10.
+query TTT
+SELECT r.production, r.scenario_cost, r.total_cost
+FROM (SELECT opt_lotsize_exact([[[0.0, 10.0]], [[0.0, 20.0]]], [itm(1.0, 10.0)], [[1.0]], [[100.0, 100.0]], []) AS r);
+----
+[[0.0, 20.0]]	[20.0, 10.0]	15.0
+
+# The scenarios must agree on the items and periods.
+statement error
+SELECT opt_lotsize_exact([[[1.0, 1.0]], [[1.0]]], [itm(1.0, 1.0)], [[1.0]], [[10.0, 10.0]], []);
+----
+has 1 periods
+
+# Through the producer: scenario_col names the scenario column, which the plan carries after period.
+statement ok
+CREATE TABLE t_sdemand AS SELECT * FROM (VALUES ('a', 1, 'early', 10.0), ('a', 2, 'late', 10.0)) t(item, period, sc, qty);
+
+statement ok
+CREATE TABLE t_sitems AS SELECT * FROM (VALUES ('a', 1.0, 10.0, 3.0)) t(item, holding_cost, setup_cost, backlog_cost);
+
+statement ok
+CREATE TABLE t_susage AS SELECT 'a' AS item, 'line' AS resource, 1.0 AS time_per_unit;
+
+query T
+SELECT string_agg(column_name, ', ')
+FROM (DESCRIBE SELECT * FROM opt_lotsize_by('t_sdemand', 't_sitems', 't_susage', 't_cap', scenario_col := 'sc'));
+----
+model_id, item, period, sc, demand, dependent_demand, production, setup, inventory, backlog, status, violated, guarantee, bound, gap, row_order
+
+query TTTTTTT
+SELECT model_id, period, sc, demand, production, inventory, backlog
+FROM opt_lotsize_by('t_sdemand', 't_sitems', 't_susage', 't_cap', scenario_col := 'sc', algorithms := ['exact'])
+ORDER BY row_order;
+----
+exact	1	early	10.0	10.0	0.0	0.0
+exact	1	late	0.0	10.0	10.0	0.0
+exact	2	early	0.0	0.0	0.0	0.0
+exact	2	late	10.0	0.0	0.0	0.0
+
+query TT
+SELECT metric, value FROM opt_lotsize_objectives_by('t_sdemand', 't_sitems', 't_susage', 't_cap', scenario_col := 'sc',
+    algorithms := ['exact']) WHERE metric IN ('total_cost', 'holding_cost', 'setup_cost') ORDER BY row_order;
+----
+holding_cost	5.0
+setup_cost	10.0
+total_cost	15.0
