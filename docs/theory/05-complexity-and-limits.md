@@ -5,14 +5,29 @@
 
 ## Exact vs heuristic
 
-Two functions can return a proven optimum: `schedule_exact`, which refuses
-what it cannot solve, and `knapsack_best_of` (alias `knapsack_exact`), only
-when its dynamic program ran.
+Two combinatorial functions can return a proven optimum: `schedule_exact`,
+which refuses what it cannot solve, and `knapsack_best_of` (alias
+`knapsack_exact`), only when its dynamic program ran. The LP/MIP-backed
+members below prove optimality through HiGHS, within their limits and the time
+limit ([LP/MIP families](06-lp-mip-families.md)).
 
 | Function | Guarantee | Cost | Limit |
 |---|---|---|---|
 | `knapsack_best_of` (alias `knapsack_exact`) | where the DP runs: proven optimum for weights in multiples of 0.0001 whose sums are exact in doubles; finer weights are rounded up for the DP and then carry no optimality guarantee, and decimal ones such as 0.1 can fall short (fits means summed in doubles, so 0.1 + 0.2 > 0.3) | O(n · capacity) | the DP runs up to **50 million cells** and within `anofox_optimize_knapsack_max_memory` (default `'512MB'`, `'64MB'` in DuckDB-Wasm); past them, the best greedy answer, labelled `'heuristic'` with the Dantzig bound |
 | `schedule_exact` | proven optimum | exponential | refuses above **14 jobs** |
+| `mckp_exact` | proven optimum | DP O(options · budget) with one budget and whole-number costs; else a MIP | DP up to 20 million unit·budget cells; MIP refused above **20000 options** |
+| `mckp_lp_rounding` | none unless it meets the LP bound | one LP | refused above **100000 options** |
+| `lotsize_exact` | proven optimum (for the sample of scenarios given) | MIP | refused above **5000 variables** |
+| `transport_lp` | proven optimum, fractional flows | one LP per objective stage | refused above **100000 lanes**, and with `single_source` |
+| `transport_mip` | proven optimum, whole units | MIP | refused above **20000 columns** (lanes, twice with `single_source`) |
+| `knapsack_md_exact` | proven optimum | MIP | refused above **100 items** |
+| `pack_vector_exact` | proven optimum when it meets the bound or finishes | MIP | refused above **40 items** |
+
+Every solver call also stops at `anofox_optimize_time_limit` (10 s, 5 s in
+DuckDB-Wasm) and, for a MIP, at `anofox_optimize_mip_gap`. It then returns its
+incumbent as `'feasible'`, with the solver's bound and gap when it has them
+(`transport_mip` has none). `pack_vector_exact` returns `first_fit_decreasing`'s
+packing, labelled `'heuristic'`, when the solver found nothing better.
 
 Past the limits `knapsack_best_of` returns its best greedy answer without
 raising, and the result says so: `guarantee` is `'heuristic'` and `bound` the
@@ -32,6 +47,10 @@ else is heuristic, with a simple proven bound where one is cheap:
 | sequence | the cheapest incoming setups less the largest (or likewise outgoing), whichever is larger |
 | schedule | each job's cheapest incoming setup plus processing time against its due date, the last job against the sum of those (a makespan bound); NULL with negative priorities or setups |
 | assortment, portfolio | none (NULL) |
+| mckp, knapsack_md | the LP relaxation's value (the MIP's bound when the MIP ran) |
+| lotsize | the LP relaxation of total cost (the MIP's bound for `exact`): weak, because a fractional setup is cheap |
+| transport | the LP optimum of the stage's objective: total cost, priority-weighted delivery or minimum fill |
+| pack_vector | the largest over dimensions of `ceil(total size / capacity)`; ignores how dimensions interact |
 
 A heuristic answer that meets its bound is reported `'exact'`. Otherwise the
 gap is only an upper estimate: these bounds are weak exactly where problems
@@ -98,6 +117,19 @@ silence.
 | | `local_search` | O(n²) objective evaluations per pass | |
 | `portfolio_*` | `top_return` | O(n log n) | |
 | | `*_optimized`, `greedy_sharpe` | O(k² · iterations) per candidate set | projected gradient |
+| `mckp_*` | `greedy_incremental` | O(n log n), plus one LP for the bound | n = options |
+| | `lp_rounding` | one LP + O(n) repair | |
+| | `exact` | DP O(units · budget) or MIP (exponential worst case) | |
+| `lotsize_*` | `lot_for_lot` | O(items · periods), plus one LP for the bound | |
+| | `silver_meal_capacitated` | O(items · periods²), plus one LP for the bound | items planned one at a time |
+| | `exact` | MIP | grows with items × periods × scenarios |
+| `transport_*` | `proportional`, `priority_fill` | O(lanes log lanes) | no LP, no bound |
+| | `lp`, `mip` | one LP / MIP per objective stage | |
+| `knapsack_md_*` | `greedy_dominant`, `greedy_surrogate` | O(n log n · d) (surrogate: plus one LP) | d = dimensions |
+| | `exact` | MIP | ≤ 100 items |
+| `pack_vector_*` | `next_fit` | O(n · d) | |
+| | `first_fit_decreasing` | O(n log n + n · b · d) | |
+| | `exact` | MIP | ≤ 40 items |
 
 The quadratic objectives (`assortment_*`, `portfolio_*`) are the ones to
 watch: each *evaluation* is already O(n²) or O(k²), and local search performs

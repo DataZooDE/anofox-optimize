@@ -86,12 +86,66 @@ A heuristic that is near-optimal on small instances is not guaranteed to be
 near-optimal on large ones — but one that is *far off* on small instances
 will not improve with size.
 
+The planning families return long forms, so their checks are aggregates over
+the plan. Sum in a fixed order with `list_sum`, as the families do.
+
+```sql
+-- supply allocation: no plant ships more than it has, and every customer's
+-- inflow plus its unmet quantity is exactly its order
+WITH f AS (
+  SELECT model_id, source, sink, flow, supply, demand, unmet
+  FROM opt_transport_by('brake_plants', 'brake_customers', 'brake_freight',
+                        algorithms := ['proportional', 'priority_fill', 'lp'])
+),
+per_source AS (
+  SELECT model_id, list_sum(list(flow ORDER BY sink)) <= max(supply) AS ok FROM f GROUP BY model_id, source
+),
+per_sink AS (
+  SELECT model_id, abs(list_sum(list(flow ORDER BY source)) + max(unmet) - max(demand)) < 1e-9 AS ok
+  FROM f GROUP BY model_id, sink
+)
+SELECT (SELECT bool_and(ok) FROM per_source) AS no_plant_over_supply,
+       (SELECT bool_and(ok) FROM per_sink)   AS every_order_accounted_for;
+```
+
+```sql
+-- lot sizing: inventory balance per item and period
+-- (start + production - demand = end, with no backlog allowed here)
+WITH p AS (
+  SELECT model_id, item, period, demand, production, inventory, backlog,
+         lag(inventory, 1, 0) OVER (PARTITION BY model_id, item ORDER BY period) AS start
+  FROM opt_lotsize_by('lot_demand', 'lot_items', 'lot_usage', 'lot_capacity',
+                      algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'best_of'])
+)
+SELECT bool_and(abs(start + production - demand - inventory) < 1e-9) AS inventory_balances,
+       bool_and(backlog = 0)                                          AS nothing_backlogged
+FROM p;
+```
+
+The oven-capacity check is in [Working With Your Tables](03-working-with-your-tables.md#families-that-read-several-tables);
+the one-option-per-unit and per-budget checks are in the
+[multiple-choice knapsack guide](families/mckp.md#checking-a-plan), and the
+per-dimension checks in the [multi-dimensional guide](families/multidim.md).
+Each family's runnable example in [`examples/`](../../examples/) runs all of
+them and fails if one turns false.
+
 ### Read the certificate the result carries
 
 Every result ends with `guarantee`, `bound` and `gap` (long forms carry them
-before `row_order`). `'exact'` is a proof; `'heuristic'` with a bound says how
-far the answer can at most be from the optimum. Check the bound below against
-it: the extension's L1 bound and your own must agree.
+before `row_order`; `bound` bounds the family's primary objective, which each
+description names, and `gap = |objective - bound| / max(|objective|, 1)`; the `_objectives_by` summaries add the metrics `bound`,
+`gap` and `proven_optimal`):
+
+| `guarantee` | meaning | `bound`, `gap` |
+|---|---|---|
+| `'exact'` | proven optimal — also a heuristic answer that meets a proven bound. With `status = 'infeasible'`: infeasibility is proven, and no plan comes back | the objective itself and gap 0; NULL for an infeasible result |
+| `'feasible'` | a solver plan that satisfies every constraint, stopped before the proof (time limit or `anofox_optimize_mip_gap`) | the solver's best bound and the remaining gap, when it has one |
+| `'heuristic'` | a valid plan from a member that proves nothing about optimality. With `status = 'infeasible'`: only this heuristic found no plan; one may exist, so try `best_of` | a bound when the family has one (L1 bins, Dantzig, LP), else NULL |
+| `'refused'` | the instance is outside the member's documented limits; every other field is NULL | NULL |
+
+`'exact'` is a proof; `'heuristic'` with a bound says how far the answer can at
+most be from the optimum. Check the bound below against it: the extension's L1
+bound and your own must agree.
 
 ```sql
 SELECT warehouse_id, r.bins_used, r.guarantee, r.bound, round(r.gap, 3) AS gap

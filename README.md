@@ -224,14 +224,22 @@ See [Using With Claude Code](docs/guides/05-using-with-claude-code.md).
 [Choosing a Family](docs/guides/02-choosing-a-family.md) ·
 [Working With Your Tables](docs/guides/03-working-with-your-tables.md) ·
 [Validating Results](docs/guides/04-validating-results.md) ·
-[Using With Claude Code](docs/guides/05-using-with-claude-code.md)
+[Using With Claude Code](docs/guides/05-using-with-claude-code.md) ·
+family guides for [multiple-choice knapsack](docs/guides/families/mckp.md),
+[lot sizing](docs/guides/families/lotsize.md),
+[supply allocation](docs/guides/families/transport.md) and
+[multi-dimensional](docs/guides/families/multidim.md)
+
+**Examples** — [`examples/`](examples/): one folder per family, a README and a
+runnable script that walks a business case and asserts its own results.
 
 **Theory** — how it works behind the curtain:
 [How It Works](docs/theory/01-how-it-works.md) ·
 [Packing and Knapsack](docs/theory/02-packing-and-knapsack.md) ·
 [Sequencing and Scheduling](docs/theory/03-sequencing-and-scheduling.md) ·
 [Selection](docs/theory/04-selection.md) ·
-[Complexity and Limits](docs/theory/05-complexity-and-limits.md)
+[Complexity and Limits](docs/theory/05-complexity-and-limits.md) ·
+[LP/MIP Families and the Certificate](docs/theory/06-lp-mip-families.md)
 
 **Reference** — [API_REFERENCE.md](docs/API_REFERENCE.md), generated from
 `duckdb_functions()` of the built extension so it cannot drift from the code.
@@ -267,8 +275,14 @@ exact.
 
 ```bash
 make test        # every test/sql/*.test
-make check-docs  # every SQL example in README, docs/ and the skills
+make check-docs  # every SQL example in README, docs/, examples/ and the skills,
+                 # and every examples/*/*.sql script with its assertions
 ```
+
+The runnable examples are tests too. Each `examples/<family>/*.sql` script
+checks its own results with rows of booleans (`... AS every_bin_within_capacity`)
+against an optimum proven in SQL, and `make check-docs` fails when a check turns
+false, when a script asserts nothing, or when a function has no example.
 
 `make test_siblings` is an **online, manual** check, not part of `make test`
 and not run in CI: it downloads released sibling extensions and pipes their

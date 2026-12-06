@@ -92,6 +92,13 @@ catalog cannot, the path from a business problem to a checked decision.
   with no check to notice.
 - The skills' examples run against `scripts/doc_snippets/fixtures.sql`; add a
   table there rather than weakening an example, and never to hide a real bug.
+- **The runnable examples are tests** (`examples/<family>/`, anofox-forecast's
+  layout). `make check-docs` runs every script whole, without fixtures, and fails
+  on an error, on a check row with a false boolean, on a script that asserts
+  nothing, and on a function no example names. An example that only runs proves
+  nothing, the same lesson as the fixtures that could not separate members: each
+  script asserts feasibility, an independently proven optimum and the weak
+  member's gap on its own instance.
 
 ## Conventions
 

@@ -107,6 +107,84 @@ JOIN packed p USING (warehouse_id);
 
 Each group is solved independently, and DuckDB parallelises the groups.
 
+The `_by` long forms take `group_col :=` and do the same, with two rules to
+know:
+
+- **Pair tables are matched by id, across every group.** A setup,
+  substitution or covariance table has no group column: the row
+  `(from_id 1, to_id 2)` applies to item 1 and item 2 in *every* group that
+  contains them. If the lines of a plant reuse ids 1..n with different setup
+  times, give the items ids that are unique across groups, or call the
+  macro once per group.
+- **Scalar parameters apply to every group.** A capacity, shelf size,
+  `max_holdings` or `weight_cap` is one value for all groups; a different
+  limit per group needs one call per group.
+
+```sql
+CREATE TABLE line_jobs AS
+    SELECT * FROM (VALUES ('A', 1), ('A', 2), ('A', 3), ('B', 1), ('B', 2), ('B', 3)) t(line, job);
+CREATE TABLE line_setup AS
+    SELECT * FROM (VALUES (1, 2, 1.0), (2, 3, 1.0), (1, 3, 9.0),
+                          (3, 1, 9.0), (2, 1, 9.0), (3, 2, 9.0)) t(from_id, to_id, value);
+-- one setup table, two lines: both lines get the order 1, 2, 3
+SELECT line, list(item ORDER BY position) AS job_order
+FROM opt_sequence_by('line_jobs', 'job', 'line_setup', group_col := 'line')
+GROUP BY line ORDER BY line;
+```
+
+## Families that read several tables
+
+The planning families take their inputs the way an ERP stores them, as
+separate tables, and their `_by` macros take the **table names**:
+
+| family | tables | guide |
+|---|---|---|
+| `opt_lotsize_by` | demand `(item, period, qty)`, items `(item, holding_cost, setup_cost, …)`, usage `(item, resource, time_per_unit)`, capacity `(resource, period, available)`; optional `bom_data :=` `(parent_material_id, child_material_id, quantity_per)` | [lot sizing](families/lotsize.md) |
+| `opt_transport_by` | supply `(source, qty)`, demand `(sink, qty, priority)`, lanes `(source, sink, unit_cost)` | [supply allocation](families/transport.md) |
+| `opt_mckp_by` | one table, one row per option, with one cost column per budget | [multiple-choice knapsack](families/mckp.md) |
+| `opt_knapsack_md_by`, `opt_pack_vector_by` | one row per item **and** dimension, plus the capacities | [multi-dimensional](families/multidim.md) |
+
+Three rules hold for all of them:
+
+- **The macro does the ordering.** Rows are sorted by their keys (item and
+  period, source and sink, unit and option) before they become lists, so you
+  never build the lists yourself, and the long form comes back in that order
+  (`row_order`).
+- **Missing is not zero, except where the guide says so.** A missing demand
+  row is 0; a resource missing a period in `capacity_data` is an **error**, not
+  an idle machine, because a silent 0 would make every plan infeasible for the
+  wrong reason. A lane that is not in the lanes table does not exist.
+- **Keys must join.** An item in the demand with no row in the items table,
+  or a lane naming an unknown plant, raises an error naming the key.
+
+A bakery plan, straight from four tables:
+
+```sql
+SELECT item, period, demand, production, inventory
+FROM opt_lotsize_by('lot_demand', 'lot_items', 'lot_usage', 'lot_capacity')
+WHERE item = 'bread' ORDER BY row_order;
+```
+
+The long form is a table like any other, so checking it against your own
+tables is a join. Here the oven's load per day, recomputed from the plan and
+`lot_usage`, set-up time included:
+
+```sql
+WITH plan AS (
+    SELECT item, period, production, setup
+    FROM opt_lotsize_by('lot_demand', 'lot_items', 'lot_usage', 'lot_capacity')
+)
+SELECT c.period, c.available,
+       list_sum(list(p.production * u.time_per_unit + CASE WHEN p.setup THEN i.setup_time ELSE 0 END
+                     ORDER BY p.item)) AS load
+FROM plan p
+JOIN lot_usage u USING (item)
+JOIN lot_items i USING (item)
+JOIN lot_capacity c ON c.resource = u.resource AND c.period = p.period
+GROUP BY c.period, c.available
+ORDER BY c.period;
+```
+
 ## Unpacking a struct result
 
 Every function returns a struct. Pull fields with dot notation, and unnest
