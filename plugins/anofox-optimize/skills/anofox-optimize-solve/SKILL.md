@@ -13,13 +13,13 @@ description: >
   assortment, portfolio, budget choice, production plan, allocation or
   multi-capacity packing computed from a table, for many groups at once, or
   for several algorithms side by side.
-version: 2026.12.05
+version: 2026.12.06
 user-invocable: false
 ---
 
 # Anofox Optimize — Solve Over Your Tables
 
-**Extension:** `anofox_optimize` v2026.12.05 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.06 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 Two ways to run a family:
 

@@ -1,8 +1,48 @@
 # Changelog
 
-## Unreleased
+## v2026.12.06
+
+Fixes found while writing the runnable examples, shipped before v2026.12.05 goes to the community registry so
+that the registry gets one breaking release, not two in a row.
+
+### Breaking
+
+- **`schedule_*` rejects negative priorities and setup times.** A negative priority rewards lateness and a
+  negative setup runs the clock backwards; either made `schedule_exact`'s pruning unsound, so it could label a
+  wrong order `'exact'`. Like a negative processing time, they are now an error naming the entry.
+- **`lotsize_*` `capacity_dual` is NULL on a resource that an item with `lot_multiple` uses.** With the setups
+  and lot counts fixed, production is fixed and the dual was always 0, which read as "capacity is free".
+- **Grouped `_by` macros match a pairs table by (group, id) when it has the group column.** With
+  `group_col := 'line'` and a `line` column in the setup, substitution, covariance or schedule setup table, each
+  group now uses its own pairs; a pair may repeat across groups but not within one. Without that column the
+  behaviour is unchanged (pairs matched by id across every group).
 
 ### Added
+
+- **`sequence_exact`** (`opt_sequence_exact`): Held-Karp over the setup matrix, correct for one-way setups,
+  `'exact'` up to 15 jobs and `'refused'` above. `sequence_best_of` runs it up to 15 jobs and is then proven;
+  `sequence_by` and `sequence_objectives_by` accept `'exact'`. The heuristics' descriptions now say they are
+  weak on one-way setups (2-opt reverses segments and pays the setups backwards; `best_of` was 1.34–2.2× the
+  optimum in 13 of 36 asymmetric variants before).
+- **Transport baselines carry a bound.** `proportional` and `priority_fill` solve the objective's LP for
+  `bound` and `gap` (NULL above the LP limit, at the time limit, or for min_cost with `single_source`). They
+  report `'exact'` only when they match the LP on every stage of the objective, not just its headline: under
+  `fair_share` pro-rata meets the min-fill bound while paying almost twice the freight.
+
+### Changed
+
+- **Scheduling heuristics' bound is the proven optimum up to 10 jobs.** Each member runs `schedule_exact`'s
+  dynamic program only to certify its own order (about 2 ms per call at 10 jobs, far more than the dispatch
+  rules themselves); above 10 jobs the old relaxation stays. `schedule_exact`'s dominance test lost a 1e-12
+  tolerance that could drop a better state, and its clock adds times in the scorer's order.
+- **`knapsack_best_of` proves decimal weights up to six places** (tonnes to the gram), when the scaled table
+  fits the memory and cell limits; the selection is still re-checked by the ordered sum in doubles against the
+  original capacity, and only a DP answer that passes is `'exact'`.
+- **`mckp_lp_rounding` stays a member, and says where it falls short.** It differed from `mckp_exact` on 19 of
+  279 brute-forced test instances; the smallest (3 units, 2 options) is in the tests, and the cause (the repair
+  scores a downgrade by the overrun removed, not the budget freed) is in its description.
+
+### Docs and examples
 
 - **Runnable, self-checking examples** in `examples/<family>/` (anofox-forecast's layout): for every family a
   README and a `synthetic_<family>_examples.sql` script that walks a business case from the scalar call to the
