@@ -18,7 +18,7 @@
 # `build: cmake`, and OpenSSL comes from this repo's vcpkg.json.
 extension:
   name: anofox_optimize
-  version: 2026.12.05
+  version: 2026.12.06
   description: Combinatorial decision algorithms as SQL — bin packing, knapsack, wave batching, sequencing, scheduling, assortment, portfolio, multiple-choice knapsack, lot sizing and supply allocation, with an LP/MIP backend
   language: C++
   build: cmake
@@ -36,8 +36,8 @@ extension:
 
 repo:
   github: DataZooDE/anofox-optimize
-  ref: 51816fbe52b4bcf7d1ad7337a72b508836fbf712
-  variegata: 51816fbe52b4bcf7d1ad7337a72b508836fbf712
+  ref: 4cea38b6a5c7b893f4ece6c79851bd7b1c60dd7b
+  variegata: 4cea38b6a5c7b893f4ece6c79851bd7b1c60dd7b
 
 docs:
   hello_world: |
