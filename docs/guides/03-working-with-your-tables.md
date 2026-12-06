@@ -107,6 +107,31 @@ JOIN packed p USING (warehouse_id);
 
 Each group is solved independently, and DuckDB parallelises the groups.
 
+The `_by` long forms take `group_col :=` and do the same, with two rules to
+know:
+
+- **Pair tables are matched by id, across every group.** A setup,
+  substitution or covariance table has no group column: the row
+  `(from_id 1, to_id 2)` applies to item 1 and item 2 in *every* group that
+  contains them. If the lines of a plant reuse ids 1..n with different setup
+  times, give the items ids that are unique across groups, or call the
+  macro once per group.
+- **Scalar parameters apply to every group.** A capacity, shelf size,
+  `max_holdings` or `weight_cap` is one value for all groups; a different
+  limit per group needs one call per group.
+
+```sql
+CREATE TABLE line_jobs AS
+    SELECT * FROM (VALUES ('A', 1), ('A', 2), ('A', 3), ('B', 1), ('B', 2), ('B', 3)) t(line, job);
+CREATE TABLE line_setup AS
+    SELECT * FROM (VALUES (1, 2, 1.0), (2, 3, 1.0), (1, 3, 9.0),
+                          (3, 1, 9.0), (2, 1, 9.0), (3, 2, 9.0)) t(from_id, to_id, value);
+-- one setup table, two lines: both lines get the order 1, 2, 3
+SELECT line, list(item ORDER BY position) AS job_order
+FROM opt_sequence_by('line_jobs', 'job', 'line_setup', group_col := 'line')
+GROUP BY line ORDER BY line;
+```
+
 ## Families that read several tables
 
 The planning families take their inputs the way an ERP stores them, as
