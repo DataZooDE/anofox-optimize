@@ -35,8 +35,11 @@ demand (1.0 for a sink with no demand); `min_fill` is its minimum.
 ## The objectives
 
 Every objective is lexicographic and ends the same way: once its own goal is
-met, **ship as much as the lanes allow, then at the least cost.** No objective
-leaves supply idle that a lane could deliver.
+met, **ship as much as the lanes allow, then at the least cost.** The solver
+members (`lp`, `mip`, and `best_of` through them) leave no supply idle that a
+lane could deliver. The baselines ignore the objective: `proportional` with
+`single_source` serves each customer over one lane only and can leave supply
+unshipped (558 of 588 brake sets in the example).
 
 | `objective` | 1st | 2nd | 3rd | `bound`/`gap` are on |
 |---|---|---|---|---|
