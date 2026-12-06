@@ -40,7 +40,7 @@ and nothing else.
 | `pack_*` | fit items into fewest containers | `opt_pack_best_of` |
 | `knapsack_*` | pick a subset under one capacity | `opt_knapsack_best_of` |
 | `wave_*` | group orders into capacity-limited waves | `opt_wave_best_of` |
-| `sequence_*` | order jobs to cut changeover cost | `opt_sequence_two_opt` |
+| `sequence_*` | order jobs to cut changeover cost (proven up to 15 jobs) | `opt_sequence_best_of` |
 | `schedule_*` | order jobs against due dates with setups | `opt_schedule_best_of` |
 | `assortment_*` | choose what to stock when products interact | `opt_assortment_best_of` |
 | `portfolio_*` | choose assets and weights under a holding limit | `opt_portfolio_best_of` |
@@ -58,7 +58,8 @@ Every index a function returns (a bin, a wave, a position in an order) is a
 1-based BIGINT, as in SQL: `items[result.order[k]]` is the *k*-th item.
 
 `opt_*_best_of` runs every algorithm in its family and returns the winner
-(scheduling's leaves out the exponential `schedule_exact`).
+(scheduling's leaves out the exponential `schedule_exact`; sequencing's runs
+`sequence_exact` up to 15 jobs and its heuristics above).
 Start there.
 
 ## A real example
@@ -96,7 +97,7 @@ fields, and every `_by` long form carries them as columns right before
 `schedule_exact` returns a **proven optimum** and refuses what it cannot
 solve. `knapsack_best_of` (also callable as `knapsack_exact`, an alias) is
 `'exact'` only when its dynamic program ran, inside a cell and memory limit,
-on weights in multiples of 0.0001 and its answer fit in doubles as it was (a
+on weights with at most six decimals and its answer fit in doubles as it was (a
 selection fits when its weights, summed in doubles, are within capacity, so
 0.1 + 0.2 does not fit 0.3). Past the limits it returns its best greedy
 answer labelled `'heuristic'`, with the Dantzig (LP) bound; see

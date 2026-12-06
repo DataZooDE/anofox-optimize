@@ -63,7 +63,12 @@ On a degenerate LP the dual is not unique.
 
 `lp_rounding` is not a renamed greedy: on the 279 feasible brute-forced
 instances in `test/sql/mckp.test` it beats `greedy_incremental` on 125 and loses
-to it on 16, and misses the optimum on 19 that `exact` finds.
+to it on 16, and misses the optimum on 19 that `exact` finds. Nor is it `exact`
+in disguise: three units of two options under one budget are enough to separate
+them (A costs 6 for 1, B 6 for 2, C 9 for 2, budget 13: it returns 2 where A + B
+gives 3). Rounding takes B and C (15 > 13), and the repair judges a downgrade by
+the overrun it removes — 2 either way — rather than the budget it frees, so it
+drops B; its upgrade passes never swap C back out.
 
 **Determinism.** HiGHS runs with one thread and a fixed seed, so the same input
 gives the same answer, **unless** the MIP hits `anofox_optimize_time_limit`

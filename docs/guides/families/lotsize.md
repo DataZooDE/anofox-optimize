@@ -75,7 +75,10 @@ heuristic's `bound` is the LP relaxation, which is weak for setups.
 
 `capacity_dual` is the cost saved by one more unit of capacity in the LP with
 the setups (and lot counts) fixed at the plan — a sensitivity of that LP, not
-of the integer problem.
+of the integer problem. Because the lot counts are fixed, an item with a
+`lot_multiple` cannot change its production in that LP, so the dual is NULL in
+every period of a resource such an item uses (a 0 there would read as free
+capacity). Drop the multiple to read a dual for that resource.
 
 ## Scalar form
 

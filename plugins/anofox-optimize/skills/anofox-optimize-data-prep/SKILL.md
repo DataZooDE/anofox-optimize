@@ -12,13 +12,13 @@ description: >
   rejected. Use when preparing changeover, setup, substitution or covariance
   data, when results come back attached to the wrong rows, or when a solver
   raises about matrix size, ids or values.
-version: 2026.12.05
+version: 2026.12.06
 user-invocable: false
 ---
 
 # Anofox Optimize — Data Prep
 
-**Extension:** `anofox_optimize` v2026.12.05 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.06 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 The solvers are scalar functions over lists: they know positions, not your
 keys. Every mistake worth worrying about happens at the boundary between rows
@@ -149,7 +149,11 @@ own item ids, not positions:
 | `substitution_data` | `assortment_by` | from = loses demand, to = gains it |
 | `covariance_data` | `portfolio_by` | a pair given once counts both ways; given both ways the two values must agree |
 
-A missing pair is 0 and a duplicate pair raises. Item ids must be unique within
+A missing pair is 0 and a duplicate pair raises. With `group_col`, add a
+column of the **same name** to the pairs table to give each group its own
+pairs (matched by group and id; a pair may then repeat across groups but not
+within one); without that column one pairs table is shared by every group.
+Item ids must be unique within
 a group for `schedule_by`, `sequence_by`, `knapsack_by`, `assortment_by`
 and `portfolio_by`. `pack_by` and `wave_by` accept
 repeated ids, but then a result row cannot be joined back to one source row:

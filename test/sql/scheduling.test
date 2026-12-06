@@ -75,8 +75,9 @@ FROM duckdb_functions() WHERE function_name = 'anofox_optimize_schedule_exact';
 ----
 true
 
-# best_of runs only the heuristic members; schedule_exact is NOT among them
-# (it must stay usable at any size). On this 5-job instance best_of pays 55
+# best_of runs only the heuristic members; schedule_exact's order is NOT among
+# them (it must stay usable at any size; within 10 jobs it runs the exact DP
+# only to certify, see the bound below). On this 5-job instance best_of pays 55
 # and the proven optimum is 47, so best_of can lose to exact, and the
 # description must say so instead of "never loses to any single member".
 statement ok
@@ -92,7 +93,7 @@ SELECT opt_schedule_best_of(p,d,w,m,n).total_weighted_tardiness,
 55.0	47.0
 
 query I
-SELECT description LIKE '%does NOT run schedule_exact%' AND description NOT LIKE '%never loses to any single member%'
+SELECT description LIKE '%does NOT use schedule_exact''s order%' AND description NOT LIKE '%never loses to any single member%'
 FROM duckdb_functions() WHERE function_name = 'anofox_optimize_schedule_best_of';
 ----
 true
@@ -104,3 +105,98 @@ SELECT description LIKE '%RELOCATING%' AND description NOT LIKE '%adjacent-pair%
 FROM duckdb_functions() WHERE function_name = 'anofox_optimize_schedule_local_search';
 ----
 true
+
+# ------------------------------------------------------------------ bound --
+# The heuristic members' certificate. The setup-free relaxation (cheapest
+# incoming setup + processing per job) reads 0 on instances whose lateness
+# comes from the setups, which is the usual case: then every gap reads 1 and
+# says nothing. Within 10 jobs the bound is the proven optimum (schedule_exact's
+# DP, run to certify), so gap is the true distance to the optimum.
+#
+# s5's optimum, 47, by enumerating all 5! = 120 orders HERE, independently of
+# the extension (setup index: previous job id, 0 for the start, times n+1, plus
+# the job id, plus 1 for the 1-based list).
+statement ok
+CREATE TABLE s5_opt AS
+WITH perms AS (
+  SELECT [a, b, c, e, f] AS o FROM range(1, 6) t1(a), range(1, 6) t2(b), range(1, 6) t3(c),
+         range(1, 6) t4(e), range(1, 6) t5(f)
+  WHERE len(list_distinct([a, b, c, e, f])) = 5),
+steps AS (
+  SELECT o, p, d, w,
+         list_transform(range(1, 6), lambda k: m[(CASE WHEN k = 1 THEN 0 ELSE o[k - 1] END) * 6 + o[k] + 1] + p[o[k]]) AS dur
+  FROM perms, s5)
+SELECT min(list_sum(list_transform(range(1, 6),
+           lambda k: w[o[k]] * greatest(0, list_sum(dur[1:k]) - d[o[k]])))) AS optimum
+FROM steps;
+
+query I
+SELECT optimum FROM s5_opt;
+----
+47.0
+
+# P6 (test/sql/pilot_scenarios.test): optimum 60 by a Held-Karp computed
+# outside this extension; EDD pays 617, local_search reaches 60.
+statement ok
+CREATE TABLE p6 AS SELECT
+  [4.0,6.0,5.0,6.0,4.0,6.0,5.0,3.0,3.0,3.0]::DOUBLE[] AS p,
+  [26.0,41.0,38.0,22.0,12.0,61.0,28.0,18.0,45.0,24.0]::DOUBLE[] AS d,
+  [2.0,8.0,1.0,5.0,8.0,2.0,8.0,2.0,2.0,1.0]::DOUBLE[] AS w,
+  [0.0,1.0,1.0,4.0,6.0,5.0,4.0,2.0,5.0,0.0,3.0,0.0,0.0,0.0,1.0,7.0,5.0,6.0,4.0,8.0,8.0,1.0,0.0,7.0,0.0,4.0,0.0,0.0,2.0,9.0,6.0,0.0,5.0,0.0,1.0,9.0,0.0,5.0,3.0,3.0,0.0,0.0,3.0,9.0,0.0,0.0,1.0,5.0,0.0,2.0,3.0,4.0,4.0,6.0,5.0,0.0,0.0,8.0,6.0,6.0,0.0,6.0,9.0,0.0,6.0,9.0,0.0,7.0,2.0,0.0,8.0,0.0,0.0,5.0,5.0,8.0,7.0,0.0,3.0,0.0,6.0,8.0,1.0,6.0,0.0,6.0,8.0,5.0,0.0,2.0,0.0,4.0,8.0,0.0,8.0,7.0,0.0,2.0,6.0,0.0,4.0,7.0,3.0,1.0,2.0,4.0,4.0,7.0,0.0,4.0,0.0,1.0,7.0,7.0,4.0,3.0,7.0,7.0,5.0,6.0,0.0]::DOUBLE[] AS m,
+  10::BIGINT AS n, 60.0 AS optimum;
+
+statement ok
+CREATE TABLE sched_claims AS
+SELECT inst, algo, r.total_weighted_tardiness AS twt, r.bound, r.gap, r.guarantee::VARCHAR AS guarantee, optimum
+FROM (
+  SELECT 'p6' inst, 'edd' algo, opt_schedule_edd(p,d,w,m,n) r, optimum FROM p6
+  UNION ALL SELECT 'p6', 'wspt', opt_schedule_wspt(p,d,w,m,n), optimum FROM p6
+  UNION ALL SELECT 'p6', 'atcs', opt_schedule_atcs(p,d,w,m,n), optimum FROM p6
+  UNION ALL SELECT 'p6', 'local_search', opt_schedule_local_search(p,d,w,m,n), optimum FROM p6
+  UNION ALL SELECT 'p6', 'best_of', opt_schedule_best_of(p,d,w,m,n), optimum FROM p6
+  UNION ALL SELECT 's5', 'edd', opt_schedule_edd(p,d,w,m,n), optimum FROM s5, s5_opt
+  UNION ALL SELECT 's5', 'wspt', opt_schedule_wspt(p,d,w,m,n), optimum FROM s5, s5_opt
+  UNION ALL SELECT 's5', 'atcs', opt_schedule_atcs(p,d,w,m,n), optimum FROM s5, s5_opt
+  UNION ALL SELECT 's5', 'local_search', opt_schedule_local_search(p,d,w,m,n), optimum FROM s5, s5_opt
+  UNION ALL SELECT 's5', 'best_of', opt_schedule_best_of(p,d,w,m,n), optimum FROM s5, s5_opt
+);
+
+# Every bound is VALID (never above the independently proven optimum) and
+# no longer 0 on either instance.
+query I
+SELECT count(*) FROM sched_claims WHERE NOT (bound <= optimum AND bound > 0);
+----
+0
+
+# Within 10 jobs the bound IS the optimum, so the gap is the true distance.
+query I
+SELECT count(*) FROM sched_claims WHERE bound <> optimum;
+----
+0
+
+# A heuristic that meets the bound is labelled 'exact' (P6: local_search
+# reaches 60); one that does not stays 'heuristic' with its real gap (s5:
+# best_of pays 55 against 47; P6: EDD pays 617).
+query IIRR
+SELECT inst, algo, guarantee, round(gap, 6) FROM sched_claims
+WHERE (inst, algo) IN (('p6', 'local_search'), ('p6', 'edd'), ('s5', 'best_of')) ORDER BY inst, algo;
+----
+p6	edd	heuristic	0.902755
+p6	local_search	exact	0.0
+s5	best_of	heuristic	0.145455
+
+# Negative priorities and setup times are nonsense, like a negative processing
+# time: a negative priority rewards lateness, a negative setup runs the clock
+# backwards. Either makes tardiness non-monotone in time, so schedule_exact's
+# pruning would be unsound and could label a wrong order 'exact'. Reject them.
+statement error
+SELECT opt_schedule_exact([2.0,3.0]::DOUBLE[], [1.0,1.0]::DOUBLE[], [1.0,-1.0]::DOUBLE[],
+                          [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]::DOUBLE[], 2);
+----
+priority
+
+statement error
+SELECT opt_schedule_edd([2.0,3.0]::DOUBLE[], [1.0,1.0]::DOUBLE[], [1.0,1.0]::DOUBLE[],
+                        [0.0,0.0,0.0,0.0,0.0,-1.0,0.0,0.0,0.0]::DOUBLE[], 2);
+----
+setup

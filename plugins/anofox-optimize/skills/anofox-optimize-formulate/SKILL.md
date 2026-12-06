@@ -17,13 +17,13 @@ description: >
   in business terms, asks which approach or family fits, or must choose the
   assortment model (demand_on_delist 'cannibalize' or 'recapture') or between
   sequence and schedule.
-version: 2026.12.05
+version: 2026.12.06
 user-invocable: false
 ---
 
 # Anofox Optimize — Formulate the Decision
 
-**Extension:** `anofox_optimize` v2026.12.05 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.06 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 From "here is my problem" to "this family, this member". Families are named
 after the *shape* of the decision, not the industry: a hospital allocating
@@ -67,7 +67,8 @@ theatre slots and a factory sequencing a press line are the same problem.
    form. Only two members are built to prove optimality, within limits:
    `schedule_exact` (≤ 14 jobs, refuses beyond) and `knapsack_best_of` /
    `knapsack_exact` (an alias), the knapsack one only when its dynamic
-   program ran on exact units (weights in multiples of 0.0001, at most 50
+   program ran on exact units (weights and capacity decimals of at most six
+   places, e.g. tonnes to the gram, at most 50
    million cells, within `anofox_optimize_knapsack_max_memory`). Past those
    limits it returns its best greedy answer labelled `'heuristic'`. A
    heuristic answer is `'exact'` only when it meets its family's simple bound.
@@ -162,11 +163,19 @@ opt_sequence_<member>(setup_matrix DOUBLE[], n_jobs BIGINT)
   -> STRUCT("order" BIGINT[], total_setup DOUBLE)     -- n×n row-major, setup[i*n+j] = i then j
 ```
 
-Members: `as_given` (the order the list is given in), `nearest_neighbour`,
-`two_opt`, `best_of`. There is no exact sequencing member.
+The objective is an open path: any job first, the first has no setup, no
+return. Setups may be one-way (asymmetric). Members: `as_given` (the order the
+list is given in), `nearest_neighbour`, `two_opt`, `exact` (Held-Karp, the
+proven optimum; above **15 jobs** it returns `guarantee = 'refused'` with every
+other field NULL) and `best_of` (runs `exact` up to 15 jobs, so it is proven
+there; above, the best heuristic). With one-way setups the heuristics are weak:
+2-opt reverses segments and so pays every setup inside them backwards, and the
+best heuristic was measured at 1.34x to 2.2x the optimum in 13 of 36 asymmetric
+variants. Past 15 jobs, say that the order is a heuristic one.
 
 ```sql
-SELECT opt_sequence_best_of([0.0, 4.0, 1.0,  2.0, 0.0, 5.0,  3.0, 1.0, 0.0], 3) AS r;
+SELECT opt_sequence_best_of([0.0, 4.0, 1.0,  2.0, 0.0, 5.0,  3.0, 1.0, 0.0], 3) AS r,
+       opt_sequence_exact([0.0, 4.0, 1.0,  2.0, 0.0, 5.0,  3.0, 1.0, 0.0], 3).guarantee AS proven;
 ```
 
 ### Due-date scheduling with setups — `schedule_*`
@@ -264,7 +273,9 @@ option and value is maximized with each budget's chosen costs, summed in option
 order, within the budget. If a unit may also do nothing, add a `none` option
 with value 0 and cost 0, or the cheapest option is forced. Members:
 `opt_mckp_greedy_incremental` (deliberately weak: the classical LP greedy,
-stops at the first upgrade that does not fit), `opt_mckp_lp_rounding`,
+stops at the first upgrade that does not fit), `opt_mckp_lp_rounding`
+(heuristic: its repair can drop the wrong unit, so it misses the optimum even
+on three units of two options),
 `opt_mckp_exact` (DP for one budget with whole-number costs, otherwise a MIP
 refused above 20000 options; at the time limit the answer is 'feasible' and
 can differ between machines), `opt_mckp_best_of`. `shadow_price` is the LP relaxation's dual per budget, not the

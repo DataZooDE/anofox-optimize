@@ -9,7 +9,7 @@
 -- time; if it were, this would be a scheduling question (see the last section).
 --
 -- The optimum of each line is proven in plain SQL by trying all 8! = 40320
--- run orders, without calling the extension.
+-- run orders, without calling the extension; opt_sequence_exact must meet it.
 --
 -- Every query whose result row is made only of booleans is a CHECK: the
 -- example fails if any of its columns is false.
@@ -93,7 +93,7 @@ FROM brute_force;
 -- ============================================================================
 
 .print ''
-.print '>>> SECTION 3: The four members on line A'
+.print '>>> SECTION 3: The five members on line A'
 .print '-----------------------------------------------------------------------------'
 
 CREATE OR REPLACE TABLE line_runs AS
@@ -103,6 +103,7 @@ FROM line_matrix, LATERAL (
         ('as_given',          opt_sequence_as_given(setup, n)),
         ('nearest_neighbour', opt_sequence_nearest_neighbour(setup, n)),
         ('two_opt',           opt_sequence_two_opt(setup, n)),
+        ('exact',             opt_sequence_exact(setup, n)),
         ('best_of',           opt_sequence_best_of(setup, n))) v(algo, r));
 
 SELECT algo, r.total_setup AS washdown_minutes, r."order" AS run_order, r.guarantee, r.bound, round(r.gap, 3) AS gap
@@ -117,68 +118,83 @@ SELECT bool_and(len(r."order") = n AND len(list_distinct(r."order")) = n
 FROM line_runs;
 
 -- Spread on line A: the order book is far from optimal, nearest-neighbour helps,
--- 2-opt reaches the proven optimum, and best_of returns it.
+-- 2-opt reaches the proven optimum here, and exact and best_of return it.
 SELECT max(r.total_setup) FILTER (algo = 'as_given') = 236 AS as_given_takes_236_minutes,
        max(r.total_setup) FILTER (algo = 'nearest_neighbour') = 173 AS nearest_neighbour_takes_173,
        max(r.total_setup) FILTER (algo = 'as_given') > max(r.total_setup) FILTER (algo = 'nearest_neighbour')
            AS as_given_is_worse_than_nearest_neighbour,
        max(r.total_setup) FILTER (algo = 'nearest_neighbour') > max(r.total_setup) FILTER (algo = 'two_opt')
            AS nearest_neighbour_is_worse_than_two_opt,
+       max(r.total_setup) FILTER (algo = 'exact') = (SELECT optimum FROM brute_force WHERE line = 'A')
+           AS exact_matches_brute_force_optimum_on_a,
        max(r.total_setup) FILTER (algo = 'best_of') = (SELECT optimum FROM brute_force WHERE line = 'A')
            AS best_of_matches_brute_force_optimum_on_a
 FROM line_runs WHERE line = 'A';
 
 -- ============================================================================
--- SECTION 4: Line B - where every member stalls
+-- SECTION 4: Line B - where every heuristic stalls
 -- ============================================================================
 -- Same colours, slightly different measured washdowns. Nearest-neighbour starts
 -- at the FIRST job given and strands the light colours; 2-opt reverses segments,
 -- and on an asymmetric matrix a reversal turns every cheap light-to-dark step
 -- inside the segment into an expensive dark-to-light one, so it cannot repair it.
+-- exact (Held-Karp over 2^8 * 8 states) does not care which way a setup runs,
+-- and best_of runs it for up to 15 jobs.
 
 .print ''
-.print '>>> SECTION 4: Line B - best_of is more than twice the optimum'
+.print '>>> SECTION 4: Line B - the heuristics are more than twice the optimum'
 .print '-----------------------------------------------------------------------------'
 
 SELECT algo, r.total_setup AS washdown_minutes, (SELECT optimum FROM brute_force WHERE line = 'B') AS proven_optimum,
        r.guarantee, r.bound
 FROM line_runs WHERE line = 'B' ORDER BY r.total_setup DESC, algo;
 
-SELECT max(r.total_setup) FILTER (algo = 'best_of') = 130 AS best_of_takes_130_minutes,
-       max(r.total_setup) FILTER (algo = 'best_of') > 2 * (SELECT optimum FROM brute_force WHERE line = 'B')
-           AS best_of_is_over_twice_the_optimum_on_b,
-       min(r.total_setup) >= (SELECT optimum FROM brute_force WHERE line = 'B') AS no_member_beats_the_optimum,
-       max(r.total_setup) FILTER (algo = 'best_of') = min(r.total_setup) AS best_of_is_the_best_member
+SELECT min(r.total_setup) FILTER (algo IN ('as_given', 'nearest_neighbour', 'two_opt')) = 130
+           AS best_heuristic_takes_130_minutes,
+       min(r.total_setup) FILTER (algo IN ('as_given', 'nearest_neighbour', 'two_opt'))
+           > 2 * (SELECT optimum FROM brute_force WHERE line = 'B') AS best_heuristic_is_over_twice_the_optimum_on_b,
+       max(r.total_setup) FILTER (algo = 'exact') = (SELECT optimum FROM brute_force WHERE line = 'B')
+           AS exact_matches_brute_force_optimum_on_b,
+       max(r.total_setup) FILTER (algo = 'best_of') = (SELECT optimum FROM brute_force WHERE line = 'B')
+           AS best_of_runs_exact_and_matches_it,
+       min(r.total_setup) >= (SELECT optimum FROM brute_force WHERE line = 'B') AS no_member_beats_the_optimum
 FROM line_runs WHERE line = 'B';
 
 -- ============================================================================
 -- SECTION 5: Reading the certificate
 -- ============================================================================
--- bound is a LOWER bound on total_setup (cheapest entries / exits, ignoring that
--- the changeovers must form one path); gap = (total_setup - bound) / max(total_setup, 1).
--- No member proves optimality: guarantee says 'exact' only when an order meets the bound.
+-- For the heuristics, bound is a LOWER bound on total_setup (cheapest entries /
+-- exits, ignoring that the changeovers must form one path); gap = (total_setup -
+-- bound) / max(total_setup, 1), and guarantee says 'exact' only when an order
+-- meets that bound. exact and best_of (up to 15 jobs) PROVE their order optimal:
+-- guarantee 'exact', bound = total_setup, gap 0.
 
 .print ''
 .print '>>> SECTION 5: The certificate'
 .print '-----------------------------------------------------------------------------'
 
-SELECT line, any_value(r.bound) AS bound, any_value(optimum) AS proven_optimum,
-       round(any_value(optimum) - any_value(r.bound), 1) AS bound_below_optimum_by
+SELECT line, any_value(r.bound) FILTER (algo = 'two_opt') AS heuristic_bound, any_value(optimum) AS proven_optimum,
+       round(any_value(optimum) - any_value(r.bound) FILTER (algo = 'two_opt'), 1) AS bound_below_optimum_by
 FROM line_runs JOIN brute_force USING (line) GROUP BY line ORDER BY line;
 
 SELECT bool_and(r.bound <= optimum) AS bound_is_a_valid_lower_bound,
        bool_and(r.guarantee = CASE WHEN r.total_setup = r.bound THEN 'exact' ELSE 'heuristic' END)
-           AS exact_only_when_the_bound_is_met,
-       bool_and(r.guarantee = 'heuristic') AS no_member_claims_a_proof_here,
+           FILTER (WHERE algo NOT IN ('exact', 'best_of')) AS heuristics_exact_only_when_the_bound_is_met,
+       bool_and(r.guarantee = 'heuristic') FILTER (WHERE algo NOT IN ('exact', 'best_of'))
+           AS no_heuristic_claims_a_proof_here,
+       bool_and(r.guarantee = 'exact' AND r.bound = r.total_setup AND r.gap = 0)
+           FILTER (WHERE algo IN ('exact', 'best_of')) AS exact_and_best_of_prove_their_order,
        bool_and(abs(r.gap - (r.total_setup - r.bound) / greatest(r.total_setup, 1)) < 1e-12) AS gap_follows_its_formula,
-       bool_and(r.gap > 0) FILTER (WHERE line = 'A' AND algo = 'best_of') AS optimal_order_still_shows_a_gap
+       bool_and(r.total_setup = optimum AND r.gap > 0) FILTER (WHERE line = 'A' AND algo = 'two_opt')
+           AS optimal_heuristic_order_still_shows_a_gap
 FROM line_runs JOIN brute_force USING (line);
 
 -- ============================================================================
 -- SECTION 6: The input order is part of the method
 -- ============================================================================
 -- as_given keeps the order given and nearest_neighbour starts from the first job, so
--- numbering the jobs light to dark (the planner's rule of thumb) changes the result.
+-- numbering the jobs light to dark (the planner's rule of thumb) changes their result.
+-- exact does not depend on the input order.
 
 .print ''
 .print '>>> SECTION 6: Presorting light to dark'
@@ -193,10 +209,14 @@ GROUP BY a.line;
 
 SELECT line, opt_sequence_as_given(setup, n).total_setup AS as_given_light_to_dark,
        opt_sequence_nearest_neighbour(setup, n).total_setup AS nearest_neighbour_from_white,
-       opt_sequence_best_of(setup, n).total_setup AS best_of, optimum
+       opt_sequence_two_opt(setup, n).total_setup AS two_opt, opt_sequence_exact(setup, n).total_setup AS exact, optimum
 FROM presorted JOIN brute_force USING (line) ORDER BY line;
 
-SELECT bool_and(opt_sequence_best_of(setup, n).total_setup = optimum) AS presorted_best_of_reaches_the_optimum_on_both_lines
+-- Presorted, the order as given IS optimal on both lines, yet two_opt (which starts from
+-- nearest-neighbour, not from the given order) still misses it on line B: 108 against 59.
+SELECT bool_and(opt_sequence_as_given(setup, n).total_setup = optimum) AS presorted_order_is_optimal_on_both_lines,
+       bool_or(opt_sequence_two_opt(setup, n).total_setup = 108 AND line = 'B') AS two_opt_still_takes_108_on_b,
+       bool_and(opt_sequence_exact(setup, n).total_setup = optimum) AS exact_is_the_same_whatever_the_input_order
 FROM presorted JOIN brute_force USING (line);
 
 -- ============================================================================
@@ -210,7 +230,7 @@ FROM presorted JOIN brute_force USING (line);
 -- item_col sets the order as_given keeps (sorted by id); a missing pair costs 0.
 CREATE OR REPLACE TABLE long_runs AS
 SELECT * FROM opt_sequence_by('paint_jobs', 'job_id', 'washdown', group_col := 'line',
-                              algorithms := ['as_given', 'nearest_neighbour', 'two_opt', 'best_of']);
+                              algorithms := ['as_given', 'nearest_neighbour', 'two_opt', 'exact', 'best_of']);
 
 .print 'The best_of run order on line A:'
 SELECT position, item, colour, setup, cumulative_setup
@@ -249,18 +269,20 @@ JOIN line_runs s ON s.line = l.line AND s.algo = l.model_id;
 
 CREATE OR REPLACE TABLE objectives AS
 SELECT * FROM opt_sequence_objectives_by('paint_jobs', 'job_id', 'washdown', group_col := 'line',
-                                         algorithms := ['as_given', 'nearest_neighbour', 'two_opt', 'best_of']);
+                                         algorithms := ['as_given', 'nearest_neighbour', 'two_opt', 'exact', 'best_of']);
 
 PIVOT (SELECT line, model_id, metric, round(value, 3) AS value FROM objectives)
 ON metric USING any_value(value) ORDER BY line, total_setup DESC;
 
-SELECT bool_and(o.value = b.optimum) FILTER (WHERE o.line = 'A' AND model_id = 'best_of') AS best_of_optimal_on_a,
-       bool_and(o.value > b.optimum) FILTER (WHERE o.line = 'B') AS every_member_above_optimum_on_b,
+SELECT bool_and(o.value = b.optimum) FILTER (WHERE model_id IN ('exact', 'best_of')) AS exact_and_best_of_optimal_on_both,
+       bool_and(o.value > b.optimum) FILTER (WHERE o.line = 'B' AND model_id NOT IN ('exact', 'best_of'))
+           AS every_heuristic_above_optimum_on_b,
        bool_and(o.value >= b.optimum) AS nothing_below_the_proven_optimum,
        bool_and(o.value = 236) FILTER (WHERE o.line = 'A' AND model_id = 'as_given') AS as_given_is_the_weak_baseline
 FROM objectives o JOIN brute_force b USING (line) WHERE metric = 'total_setup';
 
-SELECT bool_and(value = 0) AS proven_optimal_is_never_claimed
+SELECT bool_and(value = 1) FILTER (WHERE model_id IN ('exact', 'best_of')) AS exact_and_best_of_are_proven,
+       bool_and(value = 0) FILTER (WHERE model_id NOT IN ('exact', 'best_of')) AS heuristics_never_claim_a_proof
 FROM objectives WHERE metric = 'proven_optimal';
 
 -- ============================================================================

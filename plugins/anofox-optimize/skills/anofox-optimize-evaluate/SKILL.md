@@ -8,19 +8,19 @@ description: >
   (exact / feasible / heuristic / refused), feasibility checks (every item
   placed once, no bin over capacity in item order, permutations, holding and
   position limits), bounds computed in plain SQL, the exact members as ground
-  truth (`opt_schedule_exact` up to 14 jobs, `opt_knapsack_best_of` where its
-  DP runs) and the deliberately weak baselines (`opt_pack_next_fit`,
+  truth (`opt_schedule_exact` up to 14 jobs, `opt_sequence_exact` up to 15,
+  `opt_knapsack_best_of` where its DP runs) and the deliberately weak baselines (`opt_pack_next_fit`,
   `opt_schedule_edd`, `opt_sequence_as_given`, …). Use when asked whether an
   optimization result is feasible or any good, which algorithm did best on the
   user's data, how far a heuristic is from optimal, what optimizing saves over
   today's policy, or how to write a test that could actually fail.
-version: 2026.12.05
+version: 2026.12.06
 user-invocable: false
 ---
 
 # Anofox Optimize — Evaluate and Compare
 
-**Extension:** `anofox_optimize` v2026.12.05 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.06 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 An optimizer's output looks equally plausible whether it is optimal or badly
 wrong. This library's own scheduling local search once returned 168 on an
@@ -33,12 +33,16 @@ compare against the weak member.
 1. **Read the certificate first.** Every result ends with `guarantee`
    (`'exact'` or `'heuristic'`), `bound` and `gap`; long forms carry them
    before `row_order`, summaries as the metrics `bound`, `gap` and
-   `proven_optimal`. Only two members are built to prove optimality, within
-   limits: `schedule_exact` refuses above 14 jobs (exponential);
+   `proven_optimal`. Of the combinatorial families, these members are built to
+   prove optimality, within limits: `schedule_exact` refuses above 14 jobs
+   (exponential); `sequence_exact` returns `'refused'` above 15 jobs, and
+   `sequence_best_of` runs it up to 15 (above, its answer is `'heuristic'`, and
+   on one-way setups the heuristics were 1.34x to 2.2x the optimum in 13 of 36
+   asymmetric variants);
    `knapsack_best_of` (and its alias `knapsack_exact`) is `'exact'` only where
    its dynamic program ran on exact units: up to 50 million cells and
    `anofox_optimize_knapsack_max_memory` (default 512MB, 64MB in
-   DuckDB-Wasm), with weights in multiples of 0.0001 and an answer that fit in
+   DuckDB-Wasm), with weights decimals of at most six places and an answer that fit in
    doubles unrepaired. Past the limits its greedy answer comes back
    `'heuristic'` with the Dantzig bound. A heuristic that meets its family's
    simple bound is `'exact'` too; otherwise the gap is an upper estimate, and
@@ -55,7 +59,12 @@ compare against the weak member.
 5. **A heuristic reference outranks nothing.** A bound proven by construction
    or exhaustive enumeration outranks any heuristic; a "best known" value from
    another heuristic is not a bound. Scheduling's `best_of` is one too: it
-   does not run `exact` and can lose to it (55 against 47 on a 5-job instance).
+   does not use `exact`'s order and can lose to it (55 against 47 on a 5-job
+   instance). With at most 10 jobs every scheduling member's `bound` IS the
+   proven optimum (it runs `exact`'s dynamic program to certify, about 2 ms a
+   call at 10 jobs), so there `gap` is the true distance (8/55 above) and an
+   optimal heuristic order reads `'exact'`. Above 10 jobs the bound ignores how
+   setups delay later jobs and is often 0, every gap 1.
 6. **Compare assortment members under one `demand_on_delist` only.**
    `captured_margin` under `'cannibalize'` and under `'recapture'` measure
    different economics; recapture's numbers run higher on the same data, so a
@@ -260,10 +269,19 @@ SELECT opt_schedule_local_search(p, d, w, s, n).total_weighted_tardiness AS heur
 FROM jobs_input;
 ```
 
+```sql
+-- sequencing: the same check (<= 15 jobs); one-way setups are where two_opt falls short
+SELECT opt_sequence_two_opt(m, 3).total_setup AS heuristic,
+       opt_sequence_exact(m, 3).total_setup   AS optimal
+FROM (SELECT [0.0, 1.0, 9.0,  9.0, 0.0, 1.0,  1.0, 9.0, 0.0] AS m);
+```
+
 A heuristic that is near-optimal on small instances is not guaranteed to be on
 large ones, but one that is far off on small ones will not improve with size.
 For knapsack, keep the instance inside the DP limits (integers, or units scaled
-down: pallets rather than grams) if you need the proven optimum.
+down: pallets rather than grams) if you need the proven optimum. Every decimal
+place multiplies the table by ten; past six places (or 1/3) the weights are
+rounded and the answer is `'heuristic'`.
 
 ## What optimizing buys — the weak member
 
@@ -335,7 +353,10 @@ GROUP BY ALL ORDER BY p.period;
 ```
 
 `capacity_dual` is the saving per extra unit of capacity in the LP with the
-setups fixed at the plan, not a property of the integer problem. The
+setups fixed at the plan, not a property of the integer problem. It is NULL on
+every period of a resource an item with a `lot_multiple` uses: that LP fixes the
+lot counts too, so the item cannot move and there is no marginal value to read
+(not "the capacity is free"). The
 heuristics' `bound` is the LP relaxation, weak for setups: a large gap there
 says little. `status = 'not_found'` from a heuristic does not prove there is no
 plan; `'infeasible'` does (guarantee `'exact'`).
@@ -347,8 +368,13 @@ ignored) is today's spreadsheet; `transport_priority_fill` is the weak greedy.
 On the brake fixture pro-rata pays 9,807.09 against `lp`'s 4,222 for the same
 588 units. Compare under the objective you asked for: `min_fill` for
 `'fair_share'`, the `priority_value` metric for `'max_priority_fill'`,
-`delivered` then `total_cost` for `'min_cost'`. The baselines have no bound
-and no `shadow_price`.
+`delivered` then `total_cost` for `'min_cost'`. The baselines have no
+`shadow_price`, but a bound from the objective's LP (4,222 under `'min_cost'`
+on the brake fixture; NULL above 100000 lanes and for `'min_cost'` with
+`single_source`). The bound is on the headline only: pro-rata meets the
+`fair_share` bound with gap 0 yet pays more freight than `lp`, so it stays
+`'heuristic'`; a baseline is `'exact'` only when it matches `lp` on every
+stage.
 
 ```sql
 SELECT model_id, metric, round(value, 2) AS value
@@ -408,7 +434,7 @@ FROM fixture;
 | Interactive, large input | a single greedy member |
 | Interactive, moderate input | `best_of` |
 | Batch, moderate input | `best_of`, then the exact member on a scaled-down instance to measure the gap |
-| A guarantee is required | `schedule_exact` (≤ 14 jobs) or `knapsack_best_of` within its DP limits (gotcha 1); beyond them, a MIP solver |
+| A guarantee is required | `schedule_exact` (≤ 14 jobs), `sequence_exact` / `sequence_best_of` (≤ 15 jobs) or `knapsack_best_of` within its DP limits (gotcha 1); beyond them, a MIP solver |
 
 The quadratic families (`assortment_*`, `portfolio_*`) are comfortable in the
 hundreds of items, not the millions.

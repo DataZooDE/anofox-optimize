@@ -228,8 +228,9 @@ FROM bakery_solved, bakery_optimum;
 -- ============================================================================
 -- utilization[resource][period] = load / capacity. capacity_dual is the cost
 -- saved by one more oven minute in the LP with the setups FIXED at the plan: a
--- sensitivity of that LP, not of the integer problem. A day with idle oven time
--- has dual 0 (complementary slackness).
+-- sensitivity of that LP, not of the integer problem. That LP fixes the lot
+-- COUNTS too, so on a resource an item with a lot_multiple uses the dual is
+-- NULL: the trays cannot move, and a 0 would read as free oven time.
 
 .print ''
 .print '>>> SECTION 6: Oven utilization and capacity dual per day'
@@ -242,13 +243,10 @@ FROM bakery_solved ORDER BY member;
 SELECT
     bool_and(abs(s.r.utilization[1][l.period] - l.load / l.available) < 1e-12)  AS utilization_is_load_over_capacity,
     bool_and(s.r.utilization[1][l.period] <= 1)                                  AS utilization_never_above_one,
-    bool_and(s.r.capacity_dual[1][l.period] >= 0)                                AS capacity_dual_nonnegative,
-    bool_and(s.r.capacity_dual[1][l.period] = 0) FILTER (WHERE l.load < l.available)
-                                                                                 AS idle_day_has_zero_dual
+    bool_and(s.r.capacity_dual[1][l.period] IS NULL)                             AS trays_on_the_oven_give_a_null_dual
 FROM bakery_solved s JOIN bakery_load l ON l.model_id = s.member;
 
--- With trays the lot COUNTS are fixed too, so one more oven minute buys
--- nothing and every dual above is 0. Drop the trays and shorten day 3 to 55
+-- Drop the trays and the dual is a number again. Shorten day 3 to 55
 -- minutes: bread is baked on day 2 and held to day 4, and the dual of day 4 is
 -- 1.0 (one more minute on day 4 saves two days of bread holding, 2 x 0.5).
 -- Recheck it by its definition: re-solve with 141 and 142 minutes on day 4; the
@@ -272,6 +270,8 @@ SELECT
       - (SELECT r.total_cost FROM bakery_no_trays WHERE c4 = 141)
       = (SELECT r.capacity_dual[1][4] FROM bakery_no_trays WHERE c4 = 140)                  AS dual_equals_cost_saved_by_one_more_minute,
     (SELECT count(DISTINCT r.setup) FROM bakery_no_trays) = 1                                AS setups_unchanged_by_the_extra_minutes,
+    (SELECT bool_and(r.capacity_dual[1][p] >= 0) FROM bakery_no_trays, range(1, 7) t(p)
+     WHERE c4 = 140)                                                                         AS no_trays_dual_nonnegative,
     (SELECT bool_and(r.capacity_dual[1][p] = 0) FROM bakery_no_trays, range(1, 7) t(p)
      WHERE c4 = 140 AND r.utilization[1][p] < 1)                                             AS no_trays_idle_days_have_zero_dual;
 

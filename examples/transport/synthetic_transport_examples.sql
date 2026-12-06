@@ -152,7 +152,9 @@ FROM min_cost_solved;
 -- ============================================================================
 -- A solver member reports 'exact' with gap 0 when every stage was proven
 -- optimal; under min_cost its bound is on total_cost, a LOWER bound. The
--- baselines report 'heuristic' and NO bound at all: they make no claim.
+-- baselines report 'heuristic' with the bound of the same LP lp solves: here
+-- the MODI-certified optimum 4222, so their gap is how far their freight is
+-- from it.
 
 .print ''
 .print '>>> SECTION 4: The certificate'
@@ -162,8 +164,9 @@ SELECT
     bool_and(r.gap = 0 AND r.bound = r.total_cost AND r.status = 'optimal')
         FILTER (WHERE r.guarantee = 'exact')                                            AS exact_means_gap_zero_and_cost_equals_bound,
     bool_and(r.guarantee = 'exact') FILTER (WHERE member IN ('lp', 'mip', 'best_of'))  AS solver_members_claim_exact,
-    bool_and(r.guarantee = 'heuristic' AND r.bound IS NULL AND r.gap IS NULL)
-        FILTER (WHERE member IN ('proportional', 'priority_fill'))                      AS baselines_claim_nothing,
+    bool_and(r.guarantee = 'heuristic' AND r.bound = 4222.0
+             AND abs(r.gap - (r.total_cost - 4222.0) / r.total_cost) < 1e-12 AND r.gap > 0)
+        FILTER (WHERE member IN ('proportional', 'priority_fill'))                      AS baselines_bound_is_the_proven_optimum,
     bool_and(r.total_cost >= (SELECT r.bound FROM min_cost_solved WHERE member = 'lp'))
                                                                                         AS exact_bound_is_a_valid_lower_bound
 FROM min_cost_solved;

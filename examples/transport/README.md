@@ -32,7 +32,10 @@ what a sink receives plus `unmet` equals its demand.
 **Certificate.** Every result ends with `guarantee, bound, gap`. A solver member reports `'exact'`
 with `gap = 0` when every stage was proven optimal; `bound` is on the objective's own measure
 (`total_cost` for `min_cost`, priority-weighted units for `max_priority_fill`, `min_fill` for
-`fair_share`). The baselines report `'heuristic'` and **no bound**. A stage stopped by
+`fair_share`). The baselines report `'heuristic'` with the **bound of the objective's LP** — under
+`min_cost` the certified optimum 4222, so pro-rata's gap is (9807.09 − 4222) / 9807.09 — and
+`'exact'` only when they match the LP on every stage. The bound is on the headline only: under
+`fair_share` pro-rata meets it (gap 0) while paying more freight than `lp`. A stage stopped by
 `anofox_optimize_time_limit` gives `'feasible'` with no bound. A refused call has
 `guarantee = 'refused'`, `status = 'refused: <reason>'` and no plan.
 

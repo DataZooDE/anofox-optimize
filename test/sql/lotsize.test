@@ -165,6 +165,42 @@ SELECT opt_lotsize_exact([[[0.0, 30.0]]], [itm(1.0, 10.0)], [[1.0]], [[100.0, 21
 ----
 29.0
 
+# With lot_multiple the lot COUNTS are fixed as well, so the multiple item's production cannot move and its
+# capacity row has no marginal value to report: a 0 there would read "capacity is free". The dual is NULL in
+# every period of a resource that an item with a lot multiple uses, and stays a number elsewhere. Item 1 (trays
+# of 10) uses r1 only; item 2 (no multiple) uses r2 only and is the instance above: r2's dual is [0, 1].
+query T
+SELECT opt_lotsize_exact([[[0.0, 10.0], [0.0, 30.0]]], [itm(1.0, 10.0, m := 10.0), itm(1.0, 10.0)],
+                         [[1.0, 0.0], [0.0, 1.0]], [[100.0, 100.0], [100.0, 20.0]], []).capacity_dual;
+----
+[[NULL, NULL], [0.0, 1.0]]
+
+# A resource shared by a multiple item and a free one is NULL too: its row mixes a fixed and a free lot.
+query T
+SELECT opt_lotsize_exact([[[0.0, 10.0], [0.0, 30.0]]], [itm(1.0, 10.0, m := 10.0), itm(1.0, 10.0)],
+                         [[1.0], [1.0]], [[100.0, 30.0]], []).capacity_dual;
+----
+[[NULL, NULL]]
+
+# Every member, not only exact.
+query TT
+SELECT m, r.capacity_dual FROM (
+  SELECT 'lot_for_lot' AS m, opt_lotsize_lot_for_lot([[[0.0, 10.0], [0.0, 30.0]]], [itm(1.0, 10.0, m := 10.0), itm(1.0, 10.0)], [[1.0, 0.0], [0.0, 1.0]], [[100.0, 100.0], [100.0, 20.0]], []) AS r
+  UNION ALL SELECT 'silver_meal', opt_lotsize_silver_meal_capacitated([[[0.0, 10.0], [0.0, 30.0]]], [itm(1.0, 10.0, m := 10.0), itm(1.0, 10.0)], [[1.0, 0.0], [0.0, 1.0]], [[100.0, 100.0], [100.0, 20.0]], [])
+  UNION ALL SELECT 'best_of', opt_lotsize_best_of([[[0.0, 10.0], [0.0, 30.0]]], [itm(1.0, 10.0, m := 10.0), itm(1.0, 10.0)], [[1.0, 0.0], [0.0, 1.0]], [[100.0, 100.0], [100.0, 20.0]], [])
+) ORDER BY m;
+----
+best_of	[[NULL, NULL], [0.0, 1.0]]
+lot_for_lot	[[NULL, NULL], [0.0, 1.0]]
+silver_meal	[[NULL, NULL], [0.0, 1.0]]
+
+# The description says so.
+query I
+SELECT count(*) FROM duckdb_functions() WHERE function_name LIKE 'opt\_lotsize\_%' ESCAPE '\'
+  AND function_type = 'scalar' AND NOT contains(description, 'NULL on a resource an item with a lot_multiple uses');
+----
+0
+
 # ── infeasible, and backlog ──────────────────────────────────────────────────
 # 50 due in period 2, which makes 20; period 1 has no capacity at all (a setup there would need 5). No plan:
 # every member says infeasible, names the capacity row that needs the most slack, and returns no plan.

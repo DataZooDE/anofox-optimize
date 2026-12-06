@@ -7,7 +7,9 @@
 
 **Problem.** Given a matrix of changeover costs between jobs, find the order
 minimising total changeover. This is the travelling salesman problem in
-disguise — jobs are cities, changeovers are distances.
+disguise — jobs are cities, changeovers are distances — as an open path (any
+job first, no return), and usually an ASYMMETRIC one: light-to-dark is a
+quick rinse, dark-to-light a full flush.
 
 **Hardness.** NP-hard.
 
@@ -21,10 +23,21 @@ Fast, and characteristically leaves one expensive edge at the end when the
 only remaining job is far from everything.
 
 **`two_opt`** — start from nearest neighbour, then repeatedly reverse a
-segment when doing so shortens the tour. The standard local improvement;
-removes the crossing edges that nearest neighbour produces.
+segment when doing so shortens the path. The standard local improvement for
+symmetric costs; removes the crossing edges that nearest neighbour produces.
+With one-way setups it is blind: a reversal runs every setup inside the
+segment backwards, so most moves pay the expensive direction and it often
+stops where nearest neighbour left it.
 
-**`best_of`** — all of the above.
+**`exact`** — Held-Karp dynamic programming over (set of jobs run, last job):
+the proven optimum, for symmetric and one-way setups alike. Without a clock
+one cost per state is enough (contrast `schedule_exact` below). Exponential:
+above 15 jobs it returns `guarantee = 'refused'` with every other field NULL.
+
+**`best_of`** — `exact` up to 15 jobs (proven, `guarantee = 'exact'`); above
+that the best of `two_opt`, `nearest_neighbour` and `as_given`. On one-way
+setups that best heuristic was measured at 1.34x to 2.2x the optimum in 13 of
+36 asymmetric variants, so past 15 jobs treat its answer as a heuristic.
 
 ## Scheduling (`schedule_*`)
 
@@ -85,6 +98,18 @@ best_of must stay usable at any size, so it never goes exponential. It can
 therefore lose to `exact` (55 against 47 on a 5-job instance in
 `test/sql/scheduling.test`); ask for `exact` by name when the instance is small.
 
+**The heuristics' bound.** Every member reports a lower bound on weighted
+tardiness. With at most 10 jobs it is the proven optimum: the member runs
+`exact`'s dynamic program to certify its own order (it still returns that
+order), about 2 ms per call at 10 jobs against hundredths of a millisecond for
+the dispatch rules, which is why the cut-off is 10 and not 14 (about 110 ms at
+14). So on those sizes `gap` is the true distance to the optimum, and a
+heuristic order that meets it is reported `'exact'` (local_search on P6). Above
+10 jobs the bound is a relaxation: each job finishes no earlier than its
+cheapest incoming setup plus its processing time, and the last job no earlier
+than the sum of those. It ignores how setups delay later jobs, so it is often
+0 (it is on P6) and every gap then reads 1.
+
 ### Why the exact solver needs a Pareto frontier
 
 The natural approach is Held-Karp: a state per (set of scheduled jobs, last
@@ -117,7 +142,8 @@ instead.
 
 | Situation | Function |
 |---|---|
-| Changeovers dominate, no meaningful due dates | `sequence_best_of` |
+| Changeovers dominate, no meaningful due dates | `sequence_best_of` (proven up to 15 jobs) |
+| ≤ 15 jobs, changeovers only, and you want to call the proof by name | `sequence_exact` |
 | Due dates matter | `schedule_best_of` |
 | ≤ 14 jobs and you want the proven optimum | `schedule_exact` |
 | You need to show what the current policy costs | `sequence_as_given`, `schedule_edd` |

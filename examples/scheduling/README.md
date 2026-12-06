@@ -17,7 +17,7 @@ label-setting dynamic program, without calling the extension.
 | `opt_schedule_atcs` | Apparent tardiness cost with setups: weighs priority, slack and changeover together | A dispatch rule for this objective; 168 on M1, 87 on M2 |
 | `opt_schedule_local_search` | ATCS, then swaps any two jobs and relocates one job while that helps | Usually the best heuristic (60 on M1, the optimum), but a local optimum: 55 on M2 against 47 |
 | `opt_schedule_exact` | Held-Karp dynamic program over (finished set, last job), keeping every undominated clock | The proven optimum. Exponential: **refuses more than 14 jobs** with an error naming the heuristic to use |
-| `opt_schedule_best_of` | Runs the four heuristics, returns the lowest weighted tardiness | Usable at any size, **does not run `exact`, and can lose to it** (55 vs 47 on M2). With at most 14 jobs, run `exact` too |
+| `opt_schedule_best_of` | Runs the four heuristics, returns the lowest weighted tardiness | Usable at any size, **does not use `exact`'s order, and can lose to it** (55 vs 47 on M2; its bound shows 47 and its gap 8/55). With at most 14 jobs, run `exact` too |
 | `opt_schedule_by` | Table macro, a Gantt chart: one row per job with `start`, `end`, `setup`, `tardiness`, `status` | Grouped machines from a job table and a `from_id, to_id, value` changeover table (`from_id` NULL = before the first job) |
 | `opt_schedule_objectives_by` | Table macro, one row per (member, metric) | Compare members: `total_weighted_tardiness`, `makespan`, `late_jobs`, `bound`, `gap`, `proven_optimal` |
 
@@ -27,11 +27,14 @@ before the first job. A job's changeover runs right before it, so the last `end`
 The script recomputes every member's tardiness and makespan from its order and the inputs.
 
 **Certificate.** Every result ends with `guarantee, bound, gap` on weighted tardiness. `exact` reports
-`'exact'`, `bound` = its tardiness and `gap = 0`. For the heuristics `bound` is a **lower** bound in
-which each job finishes no earlier than its cheapest changeover plus its run time; it ignores how jobs
-delay each other, so on both machines here it is 0 and every heuristic shows `gap = 1`, including
-local_search's optimal 60 on M1. A large gap does not mean a poor order; compare against `exact` on a
-small instance instead.
+`'exact'`, `bound` = its tardiness and `gap = 0`. For the heuristics `bound` is a **lower** bound.
+With at most 10 jobs it is the proven optimum: every member runs `exact`'s dynamic program to
+certify its own order (about 2 ms per call at 10 jobs, much more than EDD itself), so on both machines
+here the bound is 60 and 47, local_search's 60 on M1 is reported `'exact'`, and best_of's 55 on M2
+shows its true gap 8/55. Above 10 jobs the bound is a relaxation in which each job finishes no earlier
+than its cheapest changeover plus its run time; it ignores how jobs delay each other (it would be 0 on
+both machines here, every gap 1), so there a large gap does not mean a poor order; compare against
+`exact` on an instance of at most 14 jobs instead.
 
 ## Example Files
 

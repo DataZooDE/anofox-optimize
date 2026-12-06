@@ -260,8 +260,8 @@ WHERE ps <> range(1, 9)::BIGINT[] OR NOT sums OR abs(last - o.value) > 1e-9;
 0
 
 # The members disagree measurably: two_opt is far below the given order, and no member beats the optimum found by
-# trying every order (an open path over 8 stops; two_opt is a local search and stops above it).
-query TRRR
+# trying every order (an open path over 8 stops; two_opt is a local search and stops above it, exact meets it).
+query TRRRR
 WITH RECURSIVE p(g, last, seen, cost) AS (
     SELECT "my group", item, [item], 0.0::DOUBLE FROM many
     UNION ALL
@@ -270,14 +270,14 @@ WITH RECURSIVE p(g, last, seen, cost) AS (
     LEFT JOIN many_pairs d ON d.from_id = p.last AND d.to_id = m.item),
      brute AS (SELECT g AS "my group", min(cost) AS optimum FROM p WHERE len(seen) = 8 GROUP BY g),
      o AS (FROM opt_sequence_objectives_by('many', 'item', '(SELECT from_id, to_id, value FROM many_pairs)',
-                                           group_col := 'my group', algorithms := ['as_given', 'two_opt'])
+                                           group_col := 'my group', algorithms := ['as_given', 'exact', 'two_opt'])
            WHERE metric = 'total_setup')
-SELECT "my group", round(optimum, 3), round(any_value(value) FILTER (model_id = 'two_opt'), 3),
-       round(any_value(value) FILTER (model_id = 'as_given'), 3)
+SELECT "my group", round(optimum, 3), round(any_value(value) FILTER (model_id = 'exact'), 3),
+       round(any_value(value) FILTER (model_id = 'two_opt'), 3), round(any_value(value) FILTER (model_id = 'as_given'), 3)
 FROM o JOIN brute USING ("my group") GROUP BY ALL HAVING min(value) >= optimum - 1e-9 ORDER BY 1;
 ----
-g0	8.869	11.013	46.749
-g1	14.577	21.934	40.239
+g0	8.869	8.869	11.013	46.749
+g1	14.577	14.577	21.934	40.239
 
 # ── assortment ───────────────────────────────────────────────────────────────
 
@@ -433,7 +433,8 @@ knapsack	[guarantee, bound, gap, row_order]
 portfolio	[guarantee, bound, gap, row_order]
 sequence	[guarantee, bound, gap, row_order]
 
-# Every summary reports bound, gap and proven_optimal; assortment and portfolio prove nothing.
+# Every summary reports bound, gap and proven_optimal; assortment and portfolio prove nothing. The sequence's
+# default best_of runs sequence_exact on 3 stops, so it is proven.
 query TTRR
 WITH s AS (
     SELECT 'knapsack' AS f, metric, value FROM opt_knapsack_objectives_by('ship', 'id', 'val', 'kg', 6.0)
@@ -451,9 +452,9 @@ knapsack	proven_optimal	1.0	1
 portfolio	bound	NULL	1
 portfolio	gap	NULL	1
 portfolio	proven_optimal	0.0	1
-sequence	bound	6.0	1
-sequence	gap	0.25	1
-sequence	proven_optimal	0.0	1
+sequence	bound	8.0	1
+sequence	gap	0.0	1
+sequence	proven_optimal	1.0	1
 
 # ── discovery ────────────────────────────────────────────────────────────────
 

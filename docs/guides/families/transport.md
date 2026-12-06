@@ -67,7 +67,17 @@ cannot make: `lp` refuses it, `mip` and `best_of` solve it.
 | `mip` | The same stages as a MIP: whole-unit quantities, one binary per lane with `single_source` | Whole units are a real restriction (10 units over four sinks of 3 cannot be 2.5 each, a sink of 0.5 gets nothing); refused above 20000 columns |
 | `best_of` | The best of `lp` (`mip` with `single_source`), `proportional` and `priority_fill` under the objective's ranking; the solver member wins ties | In practice the solver member, except when it is refused, stopped by `anofox_optimize_time_limit`, or held back by whole units |
 
-The baselines report `guarantee = 'heuristic'` and no bound. A solver member
+The baselines report `guarantee = 'heuristic'` with a bound from the
+objective's LP — the one `lp` solves (one LP per stage); with `single_source`,
+its relaxation without the one-source rule. The bound is NULL above 100000
+lanes, when the LP is stopped by the time limit, and for `min_cost` with
+`single_source` (the relaxation ships more, so its cost bounds nothing). It is
+on the objective's headline only, so read it with the lexicographic order in
+mind: under `min_cost` it is the least cost of shipping **the most** units, and
+a baseline that ships less can cost less than it; under `fair_share` pro-rata
+meets the `min_fill` bound on the brake fixture (gap 0) while paying 9,807.09
+of freight against 5,075.60. A baseline is `'exact'` only when it matches the
+LP on every stage of the objective. A solver member
 reports `'exact'` with `gap = 0` when every stage was proven optimal; a stage
 stopped by the time limit gives `'feasible'` with no bound (and an answer that
 may differ between machines). A refused call returns `guarantee = 'refused'`

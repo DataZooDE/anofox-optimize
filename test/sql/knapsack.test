@@ -419,27 +419,33 @@ WHERE x.guarantee IS NOT NULL;
 ----
 0	0	true	true
 
-# Weights finer than 0.0001 carry NO optimality guarantee, and these pin the
+# Weights finer than 0.000001 carry NO optimality guarantee, and these pin the
 # documented weakness. Here greedy, on the true weights, takes both
-# 0.00006s (they fit 0.00012 in doubles), although each rounds up to 1 unit
-# against a capacity of 1 unit: exact's answer is not "optimal for the
-# rounded-up weights" either, it is the better of the two.
+# 0.0000006s (they fit 0.0000012 in doubles), although each rounds up to 1 unit
+# of 0.0001 against a capacity of 0 units: the answer is not "optimal for the
+# rounded-up weights" either, it is the better of the DP's and greedy's.
 query RI
-SELECT opt_knapsack_exact([1.0, 1.0], [0.00006, 0.00006], 0.00012).total_value,
-       opt_knapsack_exact([1.0, 1.0], [0.00006, 0.00006], 0.00012).total_weight <= 0.00012;
+SELECT opt_knapsack_exact([1.0, 1.0], [0.0000006, 0.0000006], 0.0000012).total_value,
+       opt_knapsack_exact([1.0, 1.0], [0.0000006, 0.0000006], 0.0000012).total_weight <= 0.0000012;
 ----
 2.0	1
 
-# Here {6, 6} fits (0.00012) and is worth 12, but every weight rounds up to 1
-# unit at a capacity of 1 unit, so the DP takes the 10 alone and best_of skips
-# the DP because greedy's 10 is provably optimal for that ROUNDED instance.
-# Both return 10.
-query RRR
-SELECT opt_knapsack_exact([10.0, 6.0, 6.0], [0.00008, 0.00006, 0.00006], 0.00012).total_value,
-       opt_knapsack_best_of([10.0, 6.0, 6.0], [0.00008, 0.00006, 0.00006], 0.00012).total_value,
-       list_sum([0.00006, 0.00006]::DOUBLE[]) <= 0.00012;
+# Here {6, 6} fits (0.0000012) and is worth 12, but every weight rounds up to
+# 1 unit at a capacity of 0 units, so the DP takes nothing and greedy's 10 wins.
+# Both return 10, labelled 'heuristic'. (At 0.00008, 0.00006, 0.00006 against
+# 0.00012 the weights are whole at 10^5 and the DP proves 12.)
+query RRRT
+SELECT opt_knapsack_exact([10.0, 6.0, 6.0], [0.0000008, 0.0000006, 0.0000006], 0.0000012).total_value,
+       opt_knapsack_best_of([10.0, 6.0, 6.0], [0.0000008, 0.0000006, 0.0000006], 0.0000012).total_value,
+       list_sum([0.0000006, 0.0000006]::DOUBLE[]) <= 0.0000012,
+       opt_knapsack_best_of([10.0, 6.0, 6.0], [0.0000008, 0.0000006, 0.0000006], 0.0000012).guarantee;
 ----
-10.0	10.0	1
+10.0	10.0	1	heuristic
+
+query RT
+SELECT r.total_value, r.guarantee FROM (SELECT opt_knapsack_best_of([10.0, 6.0, 6.0], [0.00008, 0.00006, 0.00006], 0.00012) AS r);
+----
+12.0	exact
 
 # A tiny positive weight never snaps to 0 table units: the tolerance is
 # relative to the weight, not absolute.
@@ -569,3 +575,91 @@ SELECT (SELECT count(*) FILTER (e <> b) FROM many_solved), (SELECT count(*) FILT
         FROM (SELECT list(val ORDER BY k) AS v, list(kg ORDER BY k) AS w FROM crates));
 ----
 0	0	0	0	0	0
+
+# ── decimal weights: tonnes to the gram ─────────────────────────────────────
+
+# A courier van with a 3.5 t payload; parcels weighed in tonnes to the gram
+# (six decimals). The DP used to scale by at most 10^4, so these weights were
+# rounded UP to 0.0001 t and the answer lost its proof ('heuristic'). The
+# optimum, 386, by enumerating all 2^12 subsets HERE, a subset fitting when its
+# weights summed in item order with list_sum in doubles are at most 3.5.
+# Greedy by ratio takes 365, so the instance separates the members.
+statement ok
+CREATE TABLE van AS SELECT
+  [58.0, 45.0, 84.0, 26.0, 91.0, 78.0, 29.0, 79.0, 30.0, 59.0, 34.0, 29.0]::DOUBLE[] AS v,
+  [0.588599, 0.381019, 0.981121, 0.286924, 0.843058, 0.638827, 0.269599, 0.808923, 0.244995,
+   0.720375, 0.283827, 0.308856]::DOUBLE[] AS w,
+  3.5::DOUBLE AS cap;
+
+statement ok
+CREATE TABLE van_opt AS
+SELECT max(coalesce(list_sum(list_filter(v, lambda x, i: (mask >> (i - 1)) & 1 = 1)), 0))
+           FILTER (coalesce(list_sum(list_filter(w, lambda x, i: (mask >> (i - 1)) & 1 = 1)), 0) <= cap) AS optimum
+FROM van, range(0, 4096) m(mask);
+
+query R
+SELECT optimum FROM van_opt;
+----
+386.0
+
+query RTRR
+SELECT r.total_value, r.guarantee, r.gap, g.total_value
+FROM (SELECT opt_knapsack_best_of(v, w, cap) AS r, opt_knapsack_greedy_ratio(v, w, cap) AS g FROM van);
+----
+386.0	exact	0.0	365.0
+
+# The selection fits by the ordered sum, and its value is the enumerated one.
+query I
+SELECT coalesce(list_sum(list_filter(w, lambda x, i: r.selected[i])), 0) <= cap
+       AND r.total_value = (SELECT optimum FROM van_opt)
+FROM (SELECT w, cap, opt_knapsack_best_of(v, w, cap) AS r FROM van);
+----
+true
+
+# Hundredths of a tonne were already exact (scale 10^2), and stay so:
+# optimum by enumeration over all 2^10 subsets.
+statement ok
+CREATE TABLE truck AS SELECT
+  [60.0, 35.0, 95.0, 120.0, 70.0, 38.0, 90.0, 80.0, 25.0, 105.0]::DOUBLE[] AS v,
+  [1.25, 0.75, 2.4, 3.1, 1.6, 0.85, 2.15, 1.9, 0.6, 2.7]::DOUBLE[] AS w, 10.0::DOUBLE AS cap;
+
+query I
+SELECT r.guarantee = 'exact' AND r.total_value = (
+         SELECT max(coalesce(list_sum(list_filter(v, lambda x, i: (mask >> (i - 1)) & 1 = 1)), 0))
+                    FILTER (coalesce(list_sum(list_filter(w, lambda x, i: (mask >> (i - 1)) & 1 = 1)), 0) <= cap)
+         FROM truck, range(0, 1024) m(mask))
+FROM (SELECT opt_knapsack_best_of(v, w, cap) AS r FROM truck);
+----
+true
+
+# Weights that are no decimal of at most six places carry no proof: thirds,
+# and nine decimals. Both stay 'heuristic' (greedy is not provably optimal on
+# either), and both answers fit.
+query TT
+SELECT opt_knapsack_best_of([1.0, 1.0, 1.0, 1.6], [1/3, 1/3, 1/3, 0.5], 1.0).guarantee,
+       opt_knapsack_best_of([58.0, 45.0, 84.0, 26.0, 91.0, 78.0],
+                            [0.588599123, 0.381019456, 0.981121789, 0.286924321, 0.843058654, 0.638827987], 2.0).guarantee;
+----
+heuristic	heuristic
+
+# Six decimals at a capacity whose table at 10^6 would pass the 50-million-cell
+# limit (100 t * 10^6 * 12 items): the DP falls back to the 10^4 rounding, so
+# the answer is 'heuristic', and it fits.
+query TI
+SELECT r.guarantee, coalesce(list_sum(list_filter(w, lambda x, i: r.selected[i])), 0) <= 100.0
+FROM (SELECT w, opt_knapsack_best_of(v, list_transform(w, lambda x: x * 20), 100.0) AS r FROM van);
+----
+heuristic	true
+
+# The adversarial case: 0.1, 0.2 and 0.3 are 1, 2 and 3 units of 0.1, so the
+# scaled DP says all three fit 6 units; summed in item order in doubles they
+# are 0.6000000000000001 > 0.6, so they do NOT. The answer must never be that
+# set: it is a pair worth 2 (the optimum by enumeration), fits by the ordered
+# sum, and is not called proven, because the DP's own answer failed the
+# re-check.
+query RTII
+SELECT r.total_value, r.guarantee, list_sum([0.1, 0.2, 0.3]::DOUBLE[]) > 0.6,
+       coalesce(list_sum(list_filter([0.1, 0.2, 0.3]::DOUBLE[], lambda x, i: r.selected[i])), 0) <= 0.6
+FROM (SELECT opt_knapsack_best_of([1.0, 1.0, 1.0], [0.1, 0.2, 0.3], 0.6) AS r);
+----
+2.0	heuristic	1	1
