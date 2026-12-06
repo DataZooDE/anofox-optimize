@@ -85,6 +85,18 @@ best_of must stay usable at any size, so it never goes exponential. It can
 therefore lose to `exact` (55 against 47 on a 5-job instance in
 `test/sql/scheduling.test`); ask for `exact` by name when the instance is small.
 
+**The heuristics' bound.** Every member reports a lower bound on weighted
+tardiness. With at most 10 jobs it is the proven optimum: the member runs
+`exact`'s dynamic program to certify its own order (it still returns that
+order), about 2 ms per call at 10 jobs against hundredths of a millisecond for
+the dispatch rules, which is why the cut-off is 10 and not 14 (about 110 ms at
+14). So on those sizes `gap` is the true distance to the optimum, and a
+heuristic order that meets it is reported `'exact'` (local_search on P6). Above
+10 jobs the bound is a relaxation: each job finishes no earlier than its
+cheapest incoming setup plus its processing time, and the last job no earlier
+than the sum of those. It ignores how setups delay later jobs, so it is often
+0 (it is on P6) and every gap then reads 1.
+
 ### Why the exact solver needs a Pareto frontier
 
 The natural approach is Held-Karp: a state per (set of scheduled jobs, last

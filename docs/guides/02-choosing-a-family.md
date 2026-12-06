@@ -31,9 +31,10 @@ Every family has the same structure: several named algorithms plus a
 
 **Default to `best_of`.** It cannot lose to any member it runs, and for the
 sizes these functions handle the cost of running all of them is rarely the
-bottleneck. One exception: scheduling's `best_of` does not run
-`schedule_exact` (which is exponential) and can lose to it, so with at most
-14 jobs ask for `schedule_exact` as well.
+bottleneck. One exception: scheduling's `best_of` does not use
+`schedule_exact`'s order (which is exponential to find) and can lose to it, so
+with at most 14 jobs ask for `schedule_exact` as well. With at most 10 jobs its
+`bound` already is the optimum, so a `gap` above 0 shows the loss.
 
 Reach for a specific member when you need something `best_of` cannot express:
 

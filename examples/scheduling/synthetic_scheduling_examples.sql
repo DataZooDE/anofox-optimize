@@ -160,8 +160,8 @@ SELECT max(r.total_weighted_tardiness) FILTER (algo = 'edd') = 617 AS edd_pays_6
        min(r.total_weighted_tardiness) >= 60 AS no_member_beats_the_optimum_on_m1
 FROM runs WHERE machine = 'M1';
 
--- M2: best_of runs every HEURISTIC member (not exact, so it stays usable beyond 14 jobs)
--- and can lose to exact.
+-- M2: best_of runs every HEURISTIC member (not exact's order, so it stays usable beyond
+-- 14 jobs) and can lose to exact.
 SELECT max(r.total_weighted_tardiness) FILTER (algo = 'best_of') = 55 AS best_of_pays_55_on_m2,
        max(r.total_weighted_tardiness) FILTER (algo = 'exact') = (SELECT optimum FROM dp_optimum WHERE machine = 'M2')
            AS exact_matches_dp_optimum_on_m2,
@@ -174,11 +174,15 @@ FROM runs WHERE machine = 'M2';
 -- ============================================================================
 -- SECTION 4: Reading the certificate
 -- ============================================================================
--- bound is a LOWER bound on weighted tardiness: each job finishes no earlier than its
--- cheapest incoming changeover plus its run time. exact returns guarantee 'exact',
--- bound = its tardiness and gap 0. A heuristic's bound ignores how jobs delay each
--- other, so it can be far below the optimum (0 on both machines here): a large gap
--- does not mean a poor order.
+-- bound is a LOWER bound on weighted tardiness. exact returns guarantee 'exact',
+-- bound = its tardiness and gap 0. With at most 10 jobs (both machines here) every
+-- heuristic's bound is the proven optimum too: the member runs exact's dynamic program
+-- to certify its own order (about 2 ms at 10 jobs), so its gap is the true distance to
+-- the optimum and an optimal heuristic order reads 'exact'. local_search's 60 on M1 is.
+-- Above 10 jobs the bound is a relaxation (each job finishes no earlier than its
+-- cheapest incoming changeover plus its run time) that ignores how jobs delay each
+-- other; it would be 0 on both machines here, so there a large gap need not mean a
+-- poor order.
 
 .print ''
 .print '>>> SECTION 4: The certificate'
@@ -190,10 +194,15 @@ FROM runs JOIN dp_optimum USING (machine) WHERE algo IN ('exact', 'local_search'
 SELECT bool_and(r.guarantee = 'exact' AND r.gap = 0 AND r.bound = r.total_weighted_tardiness)
            FILTER (WHERE algo = 'exact') AS exact_means_gap_0_and_objective_equals_bound,
        bool_and(r.bound <= optimum) AS every_bound_is_a_valid_lower_bound,
-       bool_and(r.guarantee = 'heuristic') FILTER (WHERE algo <> 'exact') AS heuristics_claim_no_proof_here,
+       bool_and(r.bound = optimum) AS within_10_jobs_every_bound_is_the_dp_optimum,
+       bool_and(r.guarantee = CASE WHEN r.total_weighted_tardiness = optimum THEN 'exact' ELSE 'heuristic' END)
+           AS a_heuristic_is_exact_exactly_when_it_meets_the_optimum,
        bool_and(abs(r.gap - (r.total_weighted_tardiness - r.bound) / greatest(r.total_weighted_tardiness, 1)) < 1e-12)
            AS gap_follows_its_formula,
-       bool_and(r.gap = 1) FILTER (WHERE machine = 'M1' AND algo = 'local_search') AS optimal_heuristic_order_still_shows_gap_1
+       bool_and(r.guarantee = 'exact' AND r.gap = 0) FILTER (WHERE machine = 'M1' AND algo = 'local_search')
+           AS local_search_proven_optimal_on_m1,
+       bool_and(r.guarantee = 'heuristic' AND round(r.gap, 6) = round(8 / 55, 6))
+           FILTER (WHERE machine = 'M2' AND algo = 'best_of') AS best_of_gap_is_its_true_distance_on_m2
 FROM runs JOIN dp_optimum USING (machine);
 
 -- ============================================================================
@@ -252,8 +261,10 @@ ON metric USING any_value(value) ORDER BY machine, total_weighted_tardiness DESC
 
 SELECT bool_and(value = optimum) FILTER (WHERE model_id = 'exact' AND metric = 'total_weighted_tardiness')
            AS exact_is_optimal_on_both_machines,
-       bool_and(value = 1) FILTER (WHERE model_id = 'exact' AND metric = 'proven_optimal') AS only_exact_reports_proven_optimal,
-       bool_and(value = 0) FILTER (WHERE model_id <> 'exact' AND metric = 'proven_optimal') AS heuristics_report_not_proven,
+       bool_and(value = 1) FILTER (WHERE model_id = 'exact' AND metric = 'proven_optimal') AS exact_reports_proven_optimal,
+       bool_and((value = 1) = (model_id IN ('local_search', 'best_of') AND machine = 'M1'))
+           FILTER (WHERE model_id <> 'exact' AND metric = 'proven_optimal')
+           AS only_heuristics_that_meet_the_optimum_report_proven,
        bool_and(value >= optimum) FILTER (WHERE metric = 'total_weighted_tardiness') AS nothing_below_the_proven_optimum
 FROM objectives JOIN dp_optimum USING (machine);
 
@@ -270,7 +281,8 @@ FROM objectives WHERE machine = 'M1' AND metric = 'late_jobs';
 -- ============================================================================
 -- schedule_exact is Held-Karp with labels and exponential: it REFUSES more than 14 jobs
 -- with an error naming the heuristic to use instead (not run here: an error would stop
--- this script). best_of has no size limit and does not run exact.
+-- this script). best_of has no size limit and does not use exact's order; with at most
+-- 10 jobs every member runs exact's dynamic program only to certify its own order.
 
 .print ''
 .print '>>> SECTION 7: Limits'

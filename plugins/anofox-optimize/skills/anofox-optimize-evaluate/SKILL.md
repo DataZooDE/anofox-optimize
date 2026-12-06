@@ -55,7 +55,12 @@ compare against the weak member.
 5. **A heuristic reference outranks nothing.** A bound proven by construction
    or exhaustive enumeration outranks any heuristic; a "best known" value from
    another heuristic is not a bound. Scheduling's `best_of` is one too: it
-   does not run `exact` and can lose to it (55 against 47 on a 5-job instance).
+   does not use `exact`'s order and can lose to it (55 against 47 on a 5-job
+   instance). With at most 10 jobs every scheduling member's `bound` IS the
+   proven optimum (it runs `exact`'s dynamic program to certify, about 2 ms a
+   call at 10 jobs), so there `gap` is the true distance (8/55 above) and an
+   optimal heuristic order reads `'exact'`. Above 10 jobs the bound ignores how
+   setups delay later jobs and is often 0, every gap 1.
 6. **Compare assortment members under one `demand_on_delist` only.**
    `captured_margin` under `'cannibalize'` and under `'recapture'` measure
    different economics; recapture's numbers run higher on the same data, so a

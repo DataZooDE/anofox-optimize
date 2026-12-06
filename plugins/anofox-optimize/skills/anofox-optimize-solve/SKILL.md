@@ -68,9 +68,11 @@ Two ways to run a family:
    column** (any case) and names `opt_schedule_by`: sequencing ignores due
    dates. Pass `ignore_due := true` only when the due dates really do not
    matter for this run. The check reads column names, nothing more.
-9. **Scheduling's `best_of` does not run `exact`.** With ≤ 14 jobs per group,
-   add `'exact'` to `algorithms` for the proven optimum; `best_of` can lose to
-   it.
+9. **Scheduling's `best_of` does not use `exact`'s order.** With ≤ 14 jobs per
+   group, add `'exact'` to `algorithms` for the proven optimum; `best_of` can
+   lose to it. With ≤ 10 jobs every member's `bound` already is that optimum
+   (each runs `exact`'s dynamic program to certify, about 2 ms a call), so a
+   `gap` above 0 there is how far the order really is.
 10. **In the browser, use DuckDB-Wasm v2.0.0** (shell.duckdb.org). The community
    v1.5.6 wasm build currently fails to LOAD in a v1.5.6 DuckDB-Wasm host
    (anofox-optimize#28); native installs and v2.0.0 Wasm are fine.
