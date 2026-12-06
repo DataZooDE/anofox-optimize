@@ -215,6 +215,36 @@ FROM inst_solved JOIN inst_brute USING (g) WHERE optimum IS NOT NULL GROUP BY ki
 1	37	32	5	5
 2	54	45	6	9
 
+# lp_rounding is not exact in disguise: the smallest instance found that separates them (20000 random
+# instances of 2-3 units x 2-3 options searched; none of 4 or 5 options does). Three units, off or on: A costs
+# 6 for 1, B 6 for 2, C 9 for 2; budget 13. The LP takes B, then 7/9 of C; rounding takes both (15 > 13), and the
+# repair judges a downgrade by the overrun it removes (2 either way, a tie) rather than the budget it frees, so it
+# drops B. Nothing else fits beside C: 2. The optimum, A + B for 12, is 3 -- all 8 plans enumerated below.
+query R
+SELECT max(list_sum([[1.0, 2.0, 2.0][k + 1] FOR k IN range(3) IF (p >> k) & 1 = 1]))
+       FILTER (WHERE list_sum([[6.0, 6.0, 9.0][k + 1] FOR k IN range(3) IF (p >> k) & 1 = 1]) <= 13.0)
+FROM range(0, 8) t(p);
+----
+3.0
+
+query TRRTT
+SELECT m, r.total_value, r.total_cost[1], r.guarantee, r.gap > 0 FROM (
+    SELECT 'exact' AS m, opt_mckp_exact([1, 1, 2, 2, 3, 3], [0.0, 1.0, 0.0, 2.0, 0.0, 2.0],
+                                        [[0.0], [6.0], [0.0], [6.0], [0.0], [9.0]], [13.0]) AS r
+    UNION ALL SELECT 'lp_rounding', opt_mckp_lp_rounding([1, 1, 2, 2, 3, 3], [0.0, 1.0, 0.0, 2.0, 0.0, 2.0],
+                                        [[0.0], [6.0], [0.0], [6.0], [0.0], [9.0]], [13.0])) ORDER BY m;
+----
+exact	3.0	12.0	exact	false
+lp_rounding	2.0	9.0	heuristic	true
+
+# ...and its description says where it falls short.
+query I
+SELECT count(*) FROM duckdb_functions()
+WHERE regexp_matches(function_name, '^(opt|anofox_optimize)_mckp_lp_rounding$')
+  AND contains(description, 'overrun it removes') AND contains(description, 'three units');
+----
+2
+
 # The LP duals are the same for every member (they come from one LP) and >= 0.
 query I
 SELECT count(*) FROM inst_solved
