@@ -149,7 +149,11 @@ own item ids, not positions:
 | `substitution_data` | `assortment_by` | from = loses demand, to = gains it |
 | `covariance_data` | `portfolio_by` | a pair given once counts both ways; given both ways the two values must agree |
 
-A missing pair is 0 and a duplicate pair raises. Item ids must be unique within
+A missing pair is 0 and a duplicate pair raises. With `group_col`, add a
+column of the **same name** to the pairs table to give each group its own
+pairs (matched by group and id; a pair may then repeat across groups but not
+within one); without that column one pairs table is shared by every group.
+Item ids must be unique within
 a group for `schedule_by`, `sequence_by`, `knapsack_by`, `assortment_by`
 and `portfolio_by`. `pack_by` and `wave_by` accept
 repeated ids, but then a result row cannot be joined back to one source row:

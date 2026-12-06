@@ -41,7 +41,13 @@ Two ways to run a family:
    the family raises. Each algorithm becomes a `model_id` in the output.
 3. **`group_col := 'site'` splits the rows into independent instances** (one
    packing per warehouse, one machine per group in a schedule). Without it the
-   whole table is one instance.
+   whole table is one instance. A pairs table (`setup_data`,
+   `substitution_data`, `covariance_data`) that has a column with the **same
+   name** as `group_col` is matched by (group, id): each pair applies only to
+   its row's group, so lines that reuse job ids 1..n can have their own
+   setups. Without that column one pairs table is **shared** by every group
+   (a pair applies wherever both ids occur), and a pair repeated in it is an
+   error. Check which one you have before you trust a per-group answer.
 4. **Ids must be unique per group** for `schedule_by`, `sequence_by`,
    `knapsack_by`, `assortment_by`, `portfolio_by`;
    pack and wave allow repeats, but then a result row cannot be joined back

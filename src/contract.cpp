@@ -101,6 +101,13 @@ const std::string CERT_NAMES = ", 'bound', 'gap', 'proven_optimal'";
 const std::string CERT_VALUES = ", _r.bound, _r.gap, CASE WHEN _r.guarantee = 'exact' THEN 1.0 ELSE 0.0 END";
 const std::string CERT_NOTE = " The last columns before row_order, guarantee, bound and gap, are the solver's certificate "
                               "for that algorithm (the same on each of its rows): see the scalar members.";
+// Pairs tables under group_col (setup_data, substitution_data, covariance_data): matched by (group, id) when the
+// pairs table has the group column, shared by every group otherwise (contract_core.cpp, Prefix).
+const std::string PAIRS_GROUP_NOTE =
+    " With group_col, a pairs table that has a column of the same name is matched by (group, id): each pair "
+    "applies only to the group named on its row, so groups may reuse ids with different values (a pair may repeat "
+    "across groups, not within one). A pairs table without that column is shared: each of its pairs applies in "
+    "every group that contains both ids.";
 const std::string CERT_METRICS = " bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the "
                                  "guarantee is 'exact', else 0.0) are the solver's certificate.";
 
@@ -177,7 +184,7 @@ Family Assortment() {
 	        "and gains what moves to it from delisted products. Optimizing the wrong one can score below the plain "
 	        "margin*demand ranking. substitution_data is a table or '(SELECT ...)' with columns from_id, to_id, "
 	        "value: the fraction of from_id's demand that moves to to_id." +
-	            std::string(GROUP_NOTE) + CERT_NOTE,
+	            std::string(GROUP_NOTE) + PAIRS_GROUP_NOTE + CERT_NOTE,
 	        "Table macro: the objectives of assortment_* per group and algorithm{schema}: the group column, "
 	        "model_id (the algorithm), metric (bound, captured_margin, gap, items_listed, proven_optimal), value, "
 	        "conf_low, conf_high; captured_margin under the model demand_on_delist names (required, "
@@ -189,7 +196,8 @@ Family Assortment() {
 	        "demand_on_delist := 'recapture');",
 	        "selection",
 	        "data: one row per product with a unique id, a margin and a base demand (finite); substitution_data: "
-	        "pairs (from_id, to_id, value) with value in [0,1], the share of from_id's demand that moves to to_id; "
+	        "pairs (from_id, to_id, value) with value in [0,1], the share of from_id's demand that moves to to_id, and "
+	        "optionally the group column to give each group its own pairs; "
 	        "a shelf limit; demand_on_delist := 'cannibalize' or 'recapture' (required).",
 	        "Demand moves by fixed shares, independent of price and of how many products are listed. "
 	        "'cannibalize': listed products take demand from each other; 'recapture': only delisted products hand "
@@ -288,7 +296,7 @@ vector<Family> Families() {
 	     "status ('on time' / 'late'), guarantee, bound, gap. A job's setup runs before it, so the last end is the makespan. Each group of "
 	     "data is one machine, scheduled by every schedule_* algorithm in algorithms (default ['best_of']). "
 	     "setup_data is a table or '(SELECT ...)' with columns from_id, to_id, value (from_id NULL: before the "
-	     "first job); a missing pair costs 0. Job ids must be unique per group." + CERT_NOTE,
+	     "first job); a missing pair costs 0. Job ids must be unique per group." + PAIRS_GROUP_NOTE + CERT_NOTE,
 	     "Table macro: the objectives of single-machine scheduling per group and algorithm{schema}: the group "
 	     "column, model_id (the algorithm), metric (bound, gap, late_jobs, makespan, proven_optimal, "
 	     "total_weighted_tardiness), value, conf_low, conf_high." + CERT_METRICS + " bound is a lower bound on "
@@ -298,7 +306,7 @@ vector<Family> Families() {
 	     "SELECT * FROM opt_schedule_objectives_by('jobs', 'job', 'minutes', 'due', 'priority', "
 	     "setup_data := 'changeovers');",
 	     "scheduling",
-	     "data: one row per job with an id unique per group, a processing time (>= 0), a due date and a priority (finite); setup_data: optional pairs (from_id, to_id, value), from_id NULL for the setup before the first job.",
+	     "data: one row per job with an id unique per group, a processing time (>= 0), a due date and a priority (finite); setup_data: optional pairs (from_id, to_id, value), from_id NULL for the setup before the first job, and optionally the group column to give each machine its own setups.",
 	     "One machine, one job at a time, no preemption, every job available at time 0; a sequence-dependent setup runs before each job. Objective: total weighted tardiness. The exact member enumerates up to 14 jobs only."},
 	    {"knapsack",
 	     {"best_of", "exact", "greedy_ratio", "greedy_value"},
@@ -356,7 +364,7 @@ vector<Family> Families() {
 	     "it) proves the optimum for groups of at most 15 items; above that 'exact' is refused and its group has "
 	     "no rows here (the objectives show guarantee 'refused' as proven_optimal 0 and NULL values), while "
 	     "best_of falls back to its heuristics." +
-	         std::string(GROUP_NOTE) + CERT_NOTE,
+	         std::string(GROUP_NOTE) + PAIRS_GROUP_NOTE + CERT_NOTE,
 	     "Table macro: the objective of sequencing per group and algorithm{schema}: the group column, model_id (the "
 	     "algorithm), metric (bound, gap, proven_optimal, total_setup), value, conf_low, "
 	     "conf_high." + CERT_METRICS + " bound is a lower bound on total_setup. Same arguments as sequence_by.",
@@ -364,7 +372,7 @@ vector<Family> Families() {
 	     "'two_opt']);",
 	     "SELECT * FROM opt_sequence_objectives_by('stops', 'stop', 'distances');",
 	     "sequencing",
-	     "data: one row per item with an id unique per group, and no column named due, due_date or deadline (any case) unless ignore_due := true; setup_data: pairs (from_id, to_id, value), the setup of running to_id right after from_id.",
+	     "data: one row per item with an id unique per group, and no column named due, due_date or deadline (any case) unless ignore_due := true; setup_data: pairs (from_id, to_id, value), the setup of running to_id right after from_id, and optionally the group column to give each group its own setups.",
 	     "An open path whose only objective is total setup: no due dates, release times or processing times (schedule_by weighs those); a missing pair costs 0."},
 	    {"portfolio",
 	     {"best_of", "greedy_sharpe", "top_return", "top_return_optimized"},
@@ -389,7 +397,7 @@ vector<Family> Families() {
 	     "Table macro: a portfolio as one row per asset{schema}: the group column, model_id (the algorithm), item, "
 	     "expected_return, weight, guarantee, bound, gap. covariance_data is a table or '(SELECT ...)' with columns from_id, to_id, value; "
 	     "a pair given once counts both ways." +
-	         std::string(GROUP_NOTE) + CERT_NOTE,
+	         std::string(GROUP_NOTE) + PAIRS_GROUP_NOTE + CERT_NOTE,
 	     "Table macro: the objectives of a portfolio per group and algorithm{schema}: the group column, model_id "
 	     "(the algorithm), metric (bound, expected_return, gap, holdings, proven_optimal, sharpe, "
 	     "volatility), value, conf_low, conf_high." + CERT_METRICS + " Same arguments as portfolio_by.",
@@ -397,7 +405,7 @@ vector<Family> Families() {
 	     "SELECT * FROM opt_portfolio_objectives_by('assets', 'ticker', 'expected_return', 'covariance', 5, 0.3, "
 	     "algorithms := ['top_return', 'best_of']);",
 	     "portfolio",
-	     "data: one row per asset with an id unique per group and an expected return (finite); covariance_data: pairs (from_id, to_id, value); max_holdings and a per-asset weight_cap with min(max_holdings, assets) * weight_cap >= 1.",
+	     "data: one row per asset with an id unique per group and an expected return (finite); covariance_data: pairs (from_id, to_id, value), optionally with the group column to give each group its own covariance; max_holdings and a per-asset weight_cap with min(max_holdings, assets) * weight_cap >= 1.",
 	     "Long only and fully invested (weights sum to 1), at most max_holdings assets, each weight at most weight_cap. Objective: Sharpe ratio, expected return over volatility, with no risk-free rate. Heuristic, no bound."},
 	};
 	families.push_back(Assortment());

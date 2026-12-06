@@ -27,6 +27,9 @@ std::string Q(const std::string &param) {
 //   {gin}          the group column as an input expression, NULL without group_col
 //   {gout}         "_g AS <group column>, " in an output select list, nothing without group_col
 //   {res}          the schedule's resource: the group as text, else 'machine'
+//   {gname}        the group column's name as a string literal, NULL without group_col
+//   {gpairs:param} a relation over a pairs table argument: from_id, to_id, value and _gp, the pair's value in
+//                  the group column (NULL without group_col, or when the pairs table has no such column)
 //   {a}            the algorithm (inside the per-algorithm part only)
 // Single quotes in `sql` are doubled; the template itself must not contain braces.
 std::string DynExpr(const std::string &token) {
@@ -45,11 +48,24 @@ std::string DynExpr(const std::string &token) {
 	if (token == "a") {
 		return "_a";
 	}
+	if (token == "gname") {
+		return "CASE WHEN group_col IS NULL THEN 'NULL' ELSE '''' || replace(group_col, '''', '''''') || '''' END";
+	}
 	const auto colon = token.find(':');
 	const auto kind = token.substr(0, colon);
 	const auto param = token.substr(colon + 1);
 	if (kind == "pairs") {
 		return "coalesce(" + param + ", '(SELECT NULL AS from_id, NULL AS to_id, NULL::DOUBLE AS value WHERE false)')";
+	}
+	if (kind == "gpairs") {
+		// UNION ALL BY NAME with an empty relation holding the data's group column gives the pairs a column of
+		// that name, typed as in the data, whether or not the pairs table has one (all NULL when it has not),
+		// so the query text binds either way; _h in Prefix says whether it was really there.
+		const auto pairs = DynExpr("pairs:" + param);
+		return "CASE WHEN group_col IS NULL THEN 'SELECT from_id, to_id, value, NULL AS _gp FROM (FROM ' || " + pairs +
+		       " || ')' ELSE 'SELECT from_id, to_id, value, ' || " + Q("group_col") + " || ' AS _gp FROM ((FROM ' || " +
+		       pairs + " || ') UNION ALL BY NAME (SELECT ' || " + Q("group_col") +
+		       " || ' FROM (FROM ' || data || ') WHERE false))' END";
 	}
 	if (kind == "q") {
 		return Q(param);
@@ -86,6 +102,10 @@ std::string Dyn(const std::string &sql) {
 //   _s   per group: _n rows, the ids _keys and one list per number column, all in _i order;
 //   _mx  per group: the solver's matrix _m from the pairs table, 0 where a pair is missing. Pairs whose ids
 //        are not in the group drop out, so one pairs table can serve every group.
+// With group_col, a pairs table that has a column of that name (_h, probed with DESCRIBE inside the query
+// text, the only place a table function's argument can be looked into) is matched by (group, id) instead:
+// a pair applies only to the group named on its row, so groups may reuse ids with different values.
+// Without that column, or without group_col, the pairs table is shared by every group, as before.
 std::string Prefix(const std::string &fn, const Rows &r) {
 	std::string cols, lists;
 	for (auto &n : r.numbers) {
@@ -114,34 +134,41 @@ std::string Prefix(const std::string &fn, const Rows &r) {
 	}
 
 	const std::string p = r.pairs_param;
+	// " for group 'g'" after a pair's error, when the pairs table carries the group.
+	const std::string in_group = "CASE WHEN _gp IS NULL THEN '' ELSE ' for group ''' || _gp::VARCHAR || '''' END";
 	const std::string dup = std::string("error('") + fn +
 	                        ": the pair from ''' || coalesce(from_id::VARCHAR, 'the start') || ''' to ''' || "
 	                        "to_id::VARCHAR || ''' appears more than once in " +
-	                        p + ". Fix: keep one row per (from_id, to_id).')";
+	                        p + "' || " + in_group +
+	                        " || '. Fix: keep one row per (from_id, to_id)' || CASE WHEN _gp IS NULL THEN '' ELSE "
+	                        "' per group' END || '.')";
+	sql += "_pr AS ({gpairs:" + p + "}), _hg AS (SELECT count(*) > 0 AS _h FROM (DESCRIBE FROM {pairs:" + p +
+	       "}) WHERE lower(column_name) = lower({gname})), ";
 	if (r.pairs == Pairs::SYMMETRIC) {
 		// Both directions of every pair; a pair given both ways with different values is an error.
-		sql += "_p0 AS (SELECT from_id AS _f, to_id AS _t, CAST(value AS DOUBLE) AS _v FROM (FROM {pairs:" + p +
-		       "}) UNION ALL SELECT to_id, from_id, CAST(value AS DOUBLE) FROM (FROM {pairs:" + p +
-		       "}) WHERE from_id <> to_id), "
-		       "_st AS (SELECT _f, _t, CASE WHEN count(DISTINCT _v) > 1 THEN error('" +
+		sql += "_p0 AS (SELECT _gp, from_id AS _f, to_id AS _t, CAST(value AS DOUBLE) AS _v FROM _pr UNION ALL "
+		       "SELECT _gp, to_id, from_id, CAST(value AS DOUBLE) FROM _pr WHERE from_id <> to_id), "
+		       "_st AS (SELECT _gp, _f, _t, CASE WHEN count(DISTINCT _v) > 1 THEN error('" +
 		       fn +
 		       ": the covariance of ''' || least(_f::VARCHAR, _t::VARCHAR) || ''' and ''' || "
 		       "greatest(_f::VARCHAR, _t::VARCHAR) || ''' is given twice with different values in " +
-		       p + ". Fix: give each pair once, or the same value both ways.') ELSE any_value(_v) END AS _v "
-		           "FROM _p0 GROUP BY _f, _t), ";
+		       p + "' || " + in_group +
+		       " || '. Fix: give each pair once, or the same value both ways.') ELSE any_value(_v) END AS _v "
+		       "FROM _p0 GROUP BY _gp, _f, _t), ";
 	} else {
 		const std::string null_from =
 		    r.pairs == Pairs::PLAIN
 		        ? std::string("WHEN from_id IS NULL THEN error('") + fn + ": " + p +
 		              " has a NULL from_id. Fix: name the " + r.noun + " every pair starts from.') "
 		        : std::string();
-		sql += "_st AS (SELECT from_id AS _f, to_id AS _t, CASE " + null_from +
-		       "WHEN count(*) OVER (PARTITION BY from_id, to_id) > 1 THEN " + dup +
-		       " ELSE CAST(value AS DOUBLE) END AS _v FROM (FROM {pairs:" + p + "})), ";
+		sql += "_st AS (SELECT _gp, from_id AS _f, to_id AS _t, CASE " + null_from +
+		       "WHEN count(*) OVER (PARTITION BY _gp, from_id, to_id) > 1 THEN " + dup +
+		       " ELSE CAST(value AS DOUBLE) END AS _v FROM _pr), ";
 	}
 	const bool start = r.pairs == Pairs::WITH_START;
 	sql += std::string("_sx AS (SELECT t._g, ") + (start ? "coalesce(f._i, 0)" : "f._i") +
-	       " AS _fi, t._i AS _ti, _st._v FROM _st JOIN _ix t ON _st._t = t._key " +
+	       " AS _fi, t._i AS _ti, _st._v FROM _st CROSS JOIN _hg JOIN _ix t ON _st._t = t._key AND (NOT _hg._h OR "
+	       "_st._gp IS NOT DISTINCT FROM t._g) " +
 	       (start ? "LEFT JOIN _ix f ON f._g IS NOT DISTINCT FROM t._g AND _st._f = f._key "
 	              "WHERE _st._f IS NULL OR f._i IS NOT NULL), "
 	              : "JOIN _ix f ON f._g IS NOT DISTINCT FROM t._g AND _st._f = f._key), ");

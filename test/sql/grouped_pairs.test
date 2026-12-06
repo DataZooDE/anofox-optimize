@@ -38,8 +38,9 @@ SELECT line, optimum, best FROM line_opt ORDER BY line;
 A	2.0	[1, 2, 3]
 B	2.0	[3, 2, 1]
 
-# With a line column in the setup table, each line is sequenced on its own setups: different orders, each
-# the brute-force optimum.
+# With a line column in the setup table, each line is sequenced on its own setups: different orders, best_of
+# (exact on three jobs) the brute-force optimum on each. two_opt misses line B's: it starts from job 1, and
+# on one-way setups its reversals pay the setups backwards.
 query TTTR
 SELECT line, model_id, list(item ORDER BY position), max(cumulative_setup)
 FROM opt_sequence_by('line_jobs', 'job', 'line_setup', group_col := 'line', algorithms := ['best_of', 'two_opt'])
@@ -48,7 +49,7 @@ GROUP BY ALL ORDER BY ALL;
 A	best_of	[1, 2, 3]	2.0
 A	two_opt	[1, 2, 3]	2.0
 B	best_of	[3, 2, 1]	2.0
-B	two_opt	[3, 2, 1]	2.0
+B	two_opt	[2, 1, 3]	10.0
 
 query I
 SELECT bool_and(o.value = l.optimum)

@@ -100,7 +100,10 @@ Every producer exists as `anofox_optimize_*` and as `opt_*`.
   The macro builds the solver's `(n+1)²` row-major matrix from it, as
   `matrix_from_triples` does for the scalar functions. A duplicate pair is an
   error. A pair whose jobs are not in a group is ignored, so one setup table
-  can serve every group. Without `setup_data` every setup is 0.
+  can serve every group. With `group_col`, a setup table that has a column of
+  that name is matched by (group, id) instead, so machines may reuse job ids
+  with their own setups (the same holds for every pairs table). Without
+  `setup_data` every setup is 0.
 - **Job ids must be unique per group** in `schedule_by`. A setup needs one
   job per id, and a Gantt needs one bar per task.
 - **The objectives are the solver's own numbers.** They are not recomputed:
