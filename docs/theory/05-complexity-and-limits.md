@@ -125,7 +125,7 @@ silence.
 | `lotsize_*` | `lot_for_lot` | O(items · periods), plus one LP for the bound | |
 | | `silver_meal_capacitated` | O(items · periods²), plus one LP for the bound | items planned one at a time |
 | | `exact` | MIP | grows with items × periods × scenarios |
-| `transport_*` | `proportional`, `priority_fill` | O(lanes log lanes) | no LP, no bound |
+| `transport_*` | `proportional`, `priority_fill` | O(lanes log lanes), plus one LP per objective stage for the bound | bound NULL above 100000 lanes |
 | | `lp`, `mip` | one LP / MIP per objective stage | |
 | `knapsack_md_*` | `greedy_dominant`, `greedy_surrogate` | O(n log n · d) (surrogate: plus one LP) | d = dimensions |
 | | `exact` | MIP | ≤ 100 items |

@@ -12,7 +12,7 @@ extension.
 | Function | What it does | When to use / weakness |
 |----------|--------------|------------------------|
 | `opt_mckp_greedy_incremental` | The classical LP greedy: start at each unit's cheapest option, take upper-hull upgrades by value per (aggregate) cost until the **first** that does not fit | **Deliberately weak.** Leaves budget idle and never picks an option off the hull (the first step of an S-curve). On the marketing mix it reaches 242 of 264 (−8%), on the warehouses 177 of 220 (−20%) |
-| `opt_mckp_lp_rounding` | Solves the LP relaxation, keeps each unit's largest LP share, repairs overruns, spends what is left on upgrades that fit | Good heuristic, no proof: it reaches the optimum on both instances here but still says `heuristic`. Refused above 100000 options |
+| `opt_mckp_lp_rounding` | Solves the LP relaxation, keeps each unit's largest LP share, repairs overruns, spends what is left on upgrades that fit | Good heuristic, no proof: it reaches the optimum on both instances here but still says `heuristic`, and misses it on three campaigns of two options (2 where 3 fits: its repair can drop the wrong unit). Refused above 100000 options |
 | `opt_mckp_exact` | One budget with whole-number costs: a dynamic program; otherwise a MIP solved by HiGHS | Proven optimum. MIP refused above 20000 options; at the time limit (`anofox_optimize_time_limit`, default 10 s) it returns `feasible` |
 | `opt_mckp_best_of` | Runs `exact`; unless that is proven optimal, also both heuristics; returns the best plan that fits | The default. Carries the best claim it has |
 | `opt_mckp_by` | Table macro, one row per option in and out (`WHERE selected` is the plan) | Grouped instances from a table; `cost_col` is one column per budget |
@@ -36,7 +36,7 @@ not move from 100 to 101 kEUR. Re-solve with the bigger budget before acting on 
 
 | File | Description | Data Source |
 |------|-------------|-------------|
-| [`synthetic_mckp_examples.sql`](synthetic_mckp_examples.sql) | Marketing mix (DP-proven optimum 264) and cash + headcount (729 plans enumerated, optimum 220); every member, `_by`, `_objectives_by`, the certificate and the shadow price, 38 checks | Synthetic, deterministic |
+| [`synthetic_mckp_examples.sql`](synthetic_mckp_examples.sql) | Marketing mix (DP-proven optimum 264) and cash + headcount (729 plans enumerated, optimum 220); every member, `_by`, `_objectives_by`, the certificate and the shadow price, where lp_rounding falls short (8 plans enumerated), 42 checks | Synthetic, deterministic |
 
 ## Quick Start
 

@@ -81,6 +81,9 @@ come from a **linear program**:
   extra unit of budget. The integer plan's marginal value can be 0 or much
   larger.
 - `lotsize`: the dual of the LP with the setups fixed at the returned plan.
+  With `lot_multiple` that LP fixes the lot counts as well, so the item's
+  production cannot move; the dual is NULL in every period of a resource
+  such an item uses rather than a 0 that would read as free capacity.
 - `transport`: the stage duals, chained across the lexicographic objective.
   They hold for small changes; at a breakpoint the dual is one side's slope.
 
@@ -98,7 +101,10 @@ Every result of every family, these and the combinatorial ones, ends with
   bound.
 - `gap = |objective - bound| / max(|objective|, 1)`.
 - A heuristic answer that meets its bound is optimal, and is labelled
-  `'exact'`.
+  `'exact'`. Under a lexicographic objective (`transport_*`) the bound is on
+  the headline only, so a baseline is `'exact'` only when it matches the LP on
+  every stage: pro-rata can meet the `fair_share` bound (gap 0) and still pay
+  more freight, and stays `'heuristic'`.
 
 | `guarantee` | claim |
 |---|---|

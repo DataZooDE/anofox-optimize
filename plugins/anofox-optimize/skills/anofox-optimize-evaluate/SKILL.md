@@ -342,7 +342,10 @@ GROUP BY ALL ORDER BY p.period;
 ```
 
 `capacity_dual` is the saving per extra unit of capacity in the LP with the
-setups fixed at the plan, not a property of the integer problem. The
+setups fixed at the plan, not a property of the integer problem. It is NULL on
+every period of a resource an item with a `lot_multiple` uses: that LP fixes the
+lot counts too, so the item cannot move and there is no marginal value to read
+(not "the capacity is free"). The
 heuristics' `bound` is the LP relaxation, weak for setups: a large gap there
 says little. `status = 'not_found'` from a heuristic does not prove there is no
 plan; `'infeasible'` does (guarantee `'exact'`).
@@ -354,8 +357,13 @@ ignored) is today's spreadsheet; `transport_priority_fill` is the weak greedy.
 On the brake fixture pro-rata pays 9,807.09 against `lp`'s 4,222 for the same
 588 units. Compare under the objective you asked for: `min_fill` for
 `'fair_share'`, the `priority_value` metric for `'max_priority_fill'`,
-`delivered` then `total_cost` for `'min_cost'`. The baselines have no bound
-and no `shadow_price`.
+`delivered` then `total_cost` for `'min_cost'`. The baselines have no
+`shadow_price`, but a bound from the objective's LP (4,222 under `'min_cost'`
+on the brake fixture; NULL above 100000 lanes and for `'min_cost'` with
+`single_source`). The bound is on the headline only: pro-rata meets the
+`fair_share` bound with gap 0 yet pays more freight than `lp`, so it stays
+`'heuristic'`; a baseline is `'exact'` only when it matches `lp` on every
+stage.
 
 ```sql
 SELECT model_id, metric, round(value, 2) AS value

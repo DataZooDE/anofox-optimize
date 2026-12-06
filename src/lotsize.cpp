@@ -662,7 +662,19 @@ Model BuildModel(const Instance &in, bool tight = true, idx_t soft_from = 0) {
 	return m;
 }
 
-//! The cost saved by one more unit of each capacity, from the duals of the LP with the setups fixed.
+//! True when an item with a lot multiple uses resource r: its capacity rows hold a lot that the fixed-setup LP
+//! cannot move (the lot count is fixed with the setup).
+bool FixedLotOn(const Instance &in, idx_t r) {
+	for (idx_t i = 0; i < in.N; i++) {
+		if (in.items[i].multiple > 0 && in.Uses(i, r)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+//! The cost saved by one more unit of each capacity, from the duals of the LP with the setups fixed. NAN (NULL)
+//! on a resource an item with a lot multiple uses.
 vector<vector<double>> CapacityDuals(const Instance &in, const Model &m, const std::vector<double> &row_dual) {
 	if (row_dual.size() != m.lp.rows.size()) {
 		return {};
@@ -671,7 +683,11 @@ vector<vector<double>> CapacityDuals(const Instance &in, const Model &m, const s
 	for (idx_t r = 0; r < in.R; r++) {
 		for (idx_t t = 0; t < in.T; t++) {
 			const auto row = m.capacity_row[r][t];
-			if (row >= 0) {
+			if (row >= 0 && FixedLotOn(in, r)) {
+				// The lot counts are fixed too, so a multiple item's production cannot move: its row has no
+				// marginal value to report, and a 0 would read as free capacity.
+				out[r][t] = NAN;
+			} else if (row >= 0) {
 				// HiGHS: the dual of a binding <= row of a minimisation is <= 0. Report the saving, >= 0.
 				const double v = -row_dual[static_cast<size_t>(row)];
 				out[r][t] = std::fabs(v) < 1e-9 ? 0.0 : v;
@@ -1184,7 +1200,9 @@ const char *const SIGNATURE =
     "[item][period], dependent_demand [item][period] (what parents' production draws), inventory and backlog "
     "[scenario][item][period], utilization [resource][period] (load / capacity, NULL at capacity 0), "
     "capacity_dual [resource][period]: the cost saved by one more unit of capacity in the LP with the setups fixed "
-    "at this plan (a sensitivity of that LP, not of the integer problem; NULL above 5000 variables), setup_cost, "
+    "at this plan (a sensitivity of that LP, not of the integer problem; NULL above 5000 variables; NULL on a "
+    "resource an item with a lot_multiple uses, in every period, because that LP fixes the lot counts too, so the "
+    "item's production cannot move and the row has no marginal value to report), setup_cost, "
     "holding_cost, backlog_cost, total_cost (the mean over the scenarios), scenario_cost per scenario, status "
     "('optimal', 'feasible', 'infeasible', 'not_found': a heuristic placed no plan, which does not prove there is "
     "none), violated (when infeasible: the capacity row 'capacity[r<resource>,p<period>]' of the first period by "

@@ -41,9 +41,10 @@ bakery), so a heuristic's wide gap overstates how far it is off.
 
 **`capacity_dual`** is the cost saved by one more unit of capacity in the LP **with the setups
 (and lot counts) fixed at the plan** — a sensitivity of that LP, not of the integer problem. With
-`lot_multiple` the lot counts are fixed, so on the tray-based bakery every dual is 0; without
-trays the example shows a dual of 1.0 on day 4 and checks it against a re-solve with one more
-minute.
+`lot_multiple` the lot counts are fixed too, so the item's production cannot move: the dual is
+**NULL** in every period of a resource such an item uses (a 0 would read as free capacity). On the
+tray-based bakery every oven dual is NULL; without trays the example shows a dual of 1.0 on day 4
+and checks it against a re-solve with one more minute.
 
 ## Example Files
 
