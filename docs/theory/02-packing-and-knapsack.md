@@ -107,14 +107,19 @@ returned `best_of`'s value, and a member that matches another on every
 instance gives a search nothing to choose between.
 
 Where the DP runs, the result is the proven optimum when every weight and
-the capacity are whole multiples of 0.0001 and their sums are exact in
-doubles (integers, halves, quarters). Weights finer than 0.0001 are rounded
-**up** to the next 0.0001 and the capacity down for the DP, which optimizes
-those rounded weights; the answer, the better of that and the greedy
-members, then carries **no** optimality guarantee. With values [10, 6, 6],
-weights [0.00008, 0.00006, 0.00006] and capacity 0.00012, every weight is 1
-unit against a capacity of 1 unit, so `best_of` returns 10 while {6, 6} fits
-and is worth 12. Decimal weights such as 0.1 can fill the capacity exactly in
+the capacity are decimals of at most six places (whole multiples of 1, 0.1,
+… or 0.000001: tonnes to the gram), the DP's table at that unit is within
+the limits below, and the DP's answer, re-checked by the item-order sum in
+doubles against the caller's capacity, fits as it is. A van of 3.5 t with
+twelve parcels weighed to the gram is a 42-million-cell table and proven
+(`test/sql/knapsack.test`). Weights that are no such decimal (1/3, nine
+decimals), and five- or six-decimal weights whose 0.00001 or 0.000001 table
+would pass a limit, are rounded **up** to the next 0.0001 and the capacity
+down for the DP, which optimizes those rounded weights; the answer, the
+better of that and the greedy members, then carries **no** optimality
+guarantee. With values [10, 6, 6], weights [0.0000008, 0.0000006, 0.0000006]
+and capacity 0.0000012, every weight is 1 unit against a capacity of 0 units,
+so `best_of` returns 10 while {6, 6} fits and is worth 12. Decimal weights such as 0.1 can fill the capacity exactly in
 0.0001 units yet sum over it in doubles; the DP's answer then drops the item
 whose removal costs least, or takes the best selection one unit lighter,
 which the table already holds, if that is worth more. That can miss a
@@ -134,8 +139,10 @@ that fall short are all labelled `'heuristic'`.
 Cost is O(n · capacity) time and memory, so it scales with the *numeric*
 capacity, not just the item count. A capacity of 1,000 with 60 items is
 trivial; a capacity of 10^9 is not. The table has items × (capacity + 1)
-cells, counting weights in the smallest unit (1, 0.1, … 0.0001) that makes
-every item that can fit, and the capacity, whole. It needs 8 bytes per
+cells, counting weights in the coarsest unit (1, 0.1, … 0.000001) that makes
+every item that can fit, and the capacity, whole (0.0001 when there is none,
+or when a 0.00001 or 0.000001 table would pass a limit: a 0.000001 table is a
+hundred times larger than a 0.0001 one). It needs 8 bytes per
 capacity unit plus one bit per cell. The DP runs only when the table is at
 most 50 million cells and within the memory budget set with
 
@@ -158,7 +165,7 @@ The DP's time and memory grow with items × capacity, so near the limits
 when greedy is provably optimal for the DP's rounded instance: every
 positive-value item fits, nothing fits, or the best-ratio prefix fills the
 capacity exactly (the fractional relaxation then has no fractional item).
-For weights in multiples of 0.0001 that is the optimum; for finer weights it
+For weights in exact units that is the optimum; for rounded weights it
 is not (the example above returns 10 from `best_of` too). That makes "everything
 fits" instances as cheap as greedy, but on a typical instance, where some
 item has to be left out, it saves nothing.

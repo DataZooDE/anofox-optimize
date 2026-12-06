@@ -238,7 +238,8 @@ struct ExactPlan {
 	double scale = 1.0;
 	//! Every kept weight and the capacity are whole numbers of 1/scale units, so
 	//! the DP's integer instance IS the caller's instance. False when weights are
-	//! finer than 0.0001 and were rounded: the DP then proves nothing.
+	//! finer than 0.000001, or finer than 0.0001 and the 10^5 or 10^6 table is
+	//! past a limit, and were rounded at 10^4: the DP then proves nothing.
 	bool exact_units = true;
 	double cells = 0;
 	double bytes = 0;
@@ -288,10 +289,21 @@ ExactPlan PlanExact(const vector<double> &weights, double capacity, idx_t max_me
 	if (plan.kept.empty()) {
 		return plan; // the empty selection, whatever the capacity
 	}
-	// Scale to integers for the DP table: the smallest power of ten (up to
-	// 10^4) that makes every kept weight, and the capacity, whole. Finer
-	// weights stay at 10^4 and are rounded up, so the DP optimizes the
-	// rounded-up weights, not the true ones.
+	// Scale to integers for the DP table: the smallest power of ten, up to
+	// 10^6, that makes every kept weight and the capacity whole (tonnes to the
+	// gram), if that table is within both limits. Otherwise 10^4 with finer
+	// weights rounded UP (and the capacity down), as before 10^6 existed: the
+	// DP then optimizes the rounded weights, not the true ones, and proves
+	// nothing, but a 10^4 table is a hundred times smaller than a 10^6 one, so
+	// it still runs where the finer one would not.
+	//
+	// "Whole" is NearWhole: within 4 ulps of an integer, relative. For a typed
+	// decimal r / 10^k this accepts exactly the weights for which r / 10^k
+	// reproduces the double, while the strict x * 10^k == round(x * 10^k)
+	// would reject 0.85 (0.85 * 100 is 84.99999999999999). Whole units are
+	// not what makes the answer proven: ExactDP re-checks the DP's selection
+	// by the item-order sum in doubles against the caller's capacity, and an
+	// answer that fails it is repaired and labelled 'heuristic'.
 	double whole;
 	auto integral_at = [&](double scale) {
 		bool integral = NearWhole(capacity * scale, whole);
@@ -300,27 +312,35 @@ ExactPlan PlanExact(const vector<double> &weights, double capacity, idx_t max_me
 		}
 		return integral;
 	};
-	plan.exact_units = false;
-	for (int p = 0; p <= 4; p++) {
-		if (integral_at(plan.scale)) {
-			plan.exact_units = true;
-			break;
-		}
-		if (p < 4) {
-			plan.scale *= 10.0;
-		}
-	}
 	// Both limits count every item, kept or not, so they match the documented
 	// items * (capacity + 1). The bytes bound the real allocation: (cap + 1)
 	// doubles plus one bit buffer of kept * (cap + 1) bits in 64-bit words.
 	const double n = static_cast<double>(weights.size());
-	const double columns = capacity * plan.scale + 1;
-	plan.cells = n * columns;
-	// ceil: the capacity may round UP to a whole unit (2.9999999999999996 -> 3).
-	const double table_columns = std::ceil(columns);
-	plan.bytes = table_columns * sizeof(double) + std::ceil(n * table_columns / 64) * 8 + sizeof(vector<uint64_t>);
-	plan.within_cells = plan.cells <= static_cast<double>(MAX_DP_CELLS);
-	plan.within_memory = plan.bytes <= static_cast<double>(max_memory);
+	auto size_at = [&](double scale) {
+		plan.scale = scale;
+		const double columns = capacity * scale + 1;
+		plan.cells = n * columns;
+		// ceil: the capacity may round UP to a whole unit (2.9999999999999996 -> 3).
+		const double table_columns = std::ceil(columns);
+		plan.bytes =
+		    table_columns * sizeof(double) + std::ceil(n * table_columns / 64) * 8 + sizeof(vector<uint64_t>);
+		plan.within_cells = plan.cells <= static_cast<double>(MAX_DP_CELLS);
+		plan.within_memory = plan.bytes <= static_cast<double>(max_memory);
+	};
+	constexpr int MAX_EXACT_POWER = 6, ROUNDED_POWER = 4;
+	plan.exact_units = false;
+	double scale = 1.0;
+	for (int p = 0; p <= MAX_EXACT_POWER; p++, scale *= 10.0) {
+		if (integral_at(scale)) {
+			size_at(scale);
+			// Past 10^4 only when that table fits; else the 10^4 fallback.
+			plan.exact_units = p <= ROUNDED_POWER || plan.fits();
+			break;
+		}
+	}
+	if (!plan.exact_units) {
+		size_at(std::pow(10.0, ROUNDED_POWER));
+	}
 	if (plan.fits()) {
 		// capacity * scale <= MAX_DP_CELLS here, and every kept weight is at
 		// most the capacity, so each cast below is in range.
@@ -674,19 +694,23 @@ void RegisterKnapsackFunctions(ExtensionLoader &loader) {
 	    "empty selection). The result says whether the answer is proven: it ends with "
 	    "guarantee, bound and gap. guarantee is 'exact' (bound = total_value, gap 0) only when "
 	    "the DP ran on EXACT units, i.e. every weight that can fit and the capacity are whole "
-	    "multiples of 1, 0.1, 0.01, 0.001 or 0.0001, and its answer fit in doubles as it "
-	    "was (or greedy is provably the LP optimum of those units, so the DP was skipped). "
+	    "multiples of 1, 0.1, ... or 0.000001 (six decimals: tonnes to the gram), and its answer, "
+	    "re-checked by the item-order sum in doubles against the capacity, fit as it was (or "
+	    "greedy is provably the LP optimum of those units, so the DP was skipped). "
 	    "Every other answer is 'heuristic', with bound = the Dantzig bound on total_value "
 	    "(the LP relaxation: items by value per weight, the critical item taken "
 	    "fractionally) and gap = (bound - total_value) / max(|total_value|, 1); that gap "
 	    "is an upper estimate, the true optimum may be closer. The heuristic cases: "
-	    "weights finer than 0.0001 (rounded UP to the next 0.0001, and the capacity down, "
-	    "for the DP, which then optimizes those rounded weights and can miss a better "
-	    "selection that fits); a DP answer that filled the capacity in units but summed "
-	    "over it in doubles (0.1 + 0.2 > 0.3) and was repaired, by dropping the item that "
-	    "costs least or by the best selection one unit lighter; and the LIMITS: the DP runs "
+	    "weights that are no decimal of at most six places (1/3, nine decimals), and five- or "
+	    "six-decimal weights whose table at that unit would pass a limit below: these are "
+	    "rounded UP to the next 0.0001 (and the capacity down) for the DP, which then "
+	    "optimizes those rounded weights and can miss a better selection that fits; a DP "
+	    "answer that filled the capacity in units but summed over it in doubles (0.1 + 0.2 + "
+	    "0.3 is 6 units of 0.1 but 0.6000000000000001 > 0.6, so that set is never returned) "
+	    "and was repaired, by dropping the item that costs least or by the best selection one unit lighter; and the LIMITS: the DP runs "
 	    "only when its table, items * (capacity + 1) cells counting weights in the "
-	    "smallest unit that makes every item that can fit and the capacity whole, is at "
+	    "coarsest unit that makes every item that can fit and the capacity whole (0.0001 "
+	    "when there is none, or when a 0.00001 or 0.000001 table would pass a limit), is at "
 	    "most 50 million cells and its memory, 8 bytes per capacity unit plus one bit per "
 	    "cell, is within anofox_optimize_knapsack_max_memory (default '512MB', '64MB' in "
 	    "DuckDB-Wasm). Past either limit it does not raise: it returns the best greedy "

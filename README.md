@@ -96,7 +96,7 @@ fields, and every `_by` long form carries them as columns right before
 `schedule_exact` returns a **proven optimum** and refuses what it cannot
 solve. `knapsack_best_of` (also callable as `knapsack_exact`, an alias) is
 `'exact'` only when its dynamic program ran, inside a cell and memory limit,
-on weights in multiples of 0.0001 and its answer fit in doubles as it was (a
+on weights with at most six decimals and its answer fit in doubles as it was (a
 selection fits when its weights, summed in doubles, are within capacity, so
 0.1 + 0.2 does not fit 0.3). Past the limits it returns its best greedy
 answer labelled `'heuristic'`, with the Dantzig (LP) bound; see

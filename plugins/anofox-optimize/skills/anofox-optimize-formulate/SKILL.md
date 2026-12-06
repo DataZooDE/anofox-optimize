@@ -67,7 +67,8 @@ theatre slots and a factory sequencing a press line are the same problem.
    form. Only two members are built to prove optimality, within limits:
    `schedule_exact` (≤ 14 jobs, refuses beyond) and `knapsack_best_of` /
    `knapsack_exact` (an alias), the knapsack one only when its dynamic
-   program ran on exact units (weights in multiples of 0.0001, at most 50
+   program ran on exact units (weights and capacity decimals of at most six
+   places, e.g. tonnes to the gram, at most 50
    million cells, within `anofox_optimize_knapsack_max_memory`). Past those
    limits it returns its best greedy answer labelled `'heuristic'`. A
    heuristic answer is `'exact'` only when it meets its family's simple bound.

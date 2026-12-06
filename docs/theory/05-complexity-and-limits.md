@@ -13,7 +13,7 @@ limit ([LP/MIP families](06-lp-mip-families.md)).
 
 | Function | Guarantee | Cost | Limit |
 |---|---|---|---|
-| `knapsack_best_of` (alias `knapsack_exact`) | where the DP runs: proven optimum for weights in multiples of 0.0001 whose sums are exact in doubles; finer weights are rounded up for the DP and then carry no optimality guarantee, and decimal ones such as 0.1 can fall short (fits means summed in doubles, so 0.1 + 0.2 > 0.3) | O(n · capacity) | the DP runs up to **50 million cells** and within `anofox_optimize_knapsack_max_memory` (default `'512MB'`, `'64MB'` in DuckDB-Wasm); past them, the best greedy answer, labelled `'heuristic'` with the Dantzig bound |
+| `knapsack_best_of` (alias `knapsack_exact`) | where the DP runs: proven optimum for weights and capacity that are decimals of at most six places (tonnes to the gram) when the table at that unit is within the limits and the answer passes the re-check by the item-order sum in doubles; other weights (1/3, nine decimals, or six decimals whose table would pass a limit) are rounded up to 0.0001 for the DP and then carry no optimality guarantee, and decimal ones such as 0.1 can fall short (fits means summed in doubles, so 0.1 + 0.2 > 0.3) | O(n · capacity) | the DP runs up to **50 million cells** and within `anofox_optimize_knapsack_max_memory` (default `'512MB'`, `'64MB'` in DuckDB-Wasm); past them, the best greedy answer, labelled `'heuristic'` with the Dantzig bound |
 | `schedule_exact` | proven optimum | exponential | refuses above **14 jobs** |
 | `mckp_exact` | proven optimum | DP O(options · budget) with one budget and whole-number costs; else a MIP | DP up to 20 million unit·budget cells; MIP refused above **20000 options** |
 | `mckp_lp_rounding` | none unless it meets the LP bound | one LP | refused above **100000 options** |
@@ -70,7 +70,9 @@ scaled-down instance, or a sharper bound you can compute yourself. See
 60 items with capacity 1,000 is instant. The same 60 items with capacity
 1,000,000,000 is not, because the DP table is indexed by capacity. If your
 capacity is a large continuous quantity, scale your units down — capacity in
-pallets rather than grams. Past the limits `knapsack_best_of` returns its best
+pallets rather than grams. Each decimal place in the weights multiplies the
+table by ten: tonnes to the gram (six places) are proven only while items ×
+capacity in grams stays within the limits. Past the limits `knapsack_best_of` returns its best
 greedy answer, labelled `'heuristic'`.
 `knapsack_by`'s default (`best_of`) pays the DP's cost once per group.
 

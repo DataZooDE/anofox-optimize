@@ -175,6 +175,52 @@ SELECT bool_and(proven_optimal = 1.0 AND gap = 0 AND bound = total_value AND tot
 FROM van_scores JOIN van_optimum USING (depot) JOIN van_dantzig USING (depot);
 
 -- ============================================================================
+-- SECTION 5b: Decimal payloads - tonnes weighed to the gram
+-- ============================================================================
+-- A courier van with a 3.5 t payload; parcels weighed in tonnes to the gram (six
+-- decimals). best_of scales weights and capacity by the smallest power of ten up
+-- to 10^6 that makes them whole (here 10^6: a 12 x 3.5 million cell table), runs
+-- its DP, and re-checks the answer by the item-order sum in doubles against
+-- 3.5 t. Only an answer that passes is 'exact'. Thirds, nine decimals, or a table
+-- past the limits are rounded to 0.0001 and stay 'heuristic'.
+
+.print ''
+.print '>>> SECTION 5b: Tonnes to the gram'
+.print '-----------------------------------------------------------------------------'
+
+CREATE OR REPLACE TABLE parcel_van AS SELECT
+  [58.0, 45.0, 84.0, 26.0, 91.0, 78.0, 29.0, 79.0, 30.0, 59.0, 34.0, 29.0]::DOUBLE[] AS v,
+  [0.588599, 0.381019, 0.981121, 0.286924, 0.843058, 0.638827, 0.269599, 0.808923, 0.244995,
+   0.720375, 0.283827, 0.308856]::DOUBLE[] AS t,
+  3.5::DOUBLE AS payload_t;
+
+-- The optimum by enumerating all 2^12 = 4096 loads, summed in parcel order.
+CREATE OR REPLACE TABLE parcel_optimum AS
+SELECT max(coalesce(list_sum(list_filter(v, lambda x, i: (mask >> (i - 1)) & 1 = 1)), 0))
+           FILTER (coalesce(list_sum(list_filter(t, lambda x, i: (mask >> (i - 1)) & 1 = 1)), 0) <= payload_t) AS optimum
+FROM parcel_van, range(0, 4096) m(mask);
+
+CREATE OR REPLACE TABLE parcel_results AS
+SELECT t, payload_t, opt_knapsack_best_of(v, t, payload_t) AS b, opt_knapsack_greedy_ratio(v, t, payload_t) AS g,
+       opt_knapsack_best_of([1.0, 1.0, 1.0, 1.6], [1/3, 1/3, 1/3, 0.5], 1.0) AS thirds,
+       opt_knapsack_best_of([1.0, 1.0, 1.0], [0.1, 0.2, 0.3], 0.6) AS tenths
+FROM parcel_van;
+
+SELECT optimum, b.total_value AS best_of, b.guarantee, g.total_value AS greedy_ratio, g.guarantee AS greedy_guarantee
+FROM parcel_results, parcel_optimum;
+
+SELECT b.total_value = optimum AND b.guarantee = 'exact' AND b.gap = 0 AS gram_precision_best_of_is_proven_optimal,
+       coalesce(list_sum(list_filter(t, lambda x, i: b.selected[i])), 0) <= payload_t AS best_of_load_fits_by_ordered_sum,
+       g.total_value < optimum AND g.guarantee = 'heuristic' AS greedy_ratio_falls_short,
+       thirds.guarantee = 'heuristic' AS thirds_are_rounded_and_not_proven,
+       -- 0.1 + 0.2 + 0.3 is 6 units of 0.1 but 0.6000000000000001 > 0.6 in doubles:
+       -- the scaled DP's set never comes back; a pair worth 2 does, unproven.
+       list_sum([0.1, 0.2, 0.3]::DOUBLE[]) > 0.6 AND tenths.total_value = 2
+           AND coalesce(list_sum(list_filter([0.1, 0.2, 0.3]::DOUBLE[], lambda x, i: tenths.selected[i])), 0) <= 0.6
+           AND tenths.guarantee = 'heuristic' AS tenths_never_return_the_set_that_does_not_fit
+FROM parcel_results, parcel_optimum;
+
+-- ============================================================================
 -- SECTION 6: Multi-dimensional knapsack - a truck, 1000 kg and 20 m3
 -- ============================================================================
 

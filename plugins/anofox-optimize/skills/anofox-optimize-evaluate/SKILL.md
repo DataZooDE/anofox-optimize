@@ -38,7 +38,7 @@ compare against the weak member.
    `knapsack_best_of` (and its alias `knapsack_exact`) is `'exact'` only where
    its dynamic program ran on exact units: up to 50 million cells and
    `anofox_optimize_knapsack_max_memory` (default 512MB, 64MB in
-   DuckDB-Wasm), with weights in multiples of 0.0001 and an answer that fit in
+   DuckDB-Wasm), with weights decimals of at most six places and an answer that fit in
    doubles unrepaired. Past the limits its greedy answer comes back
    `'heuristic'` with the Dantzig bound. A heuristic that meets its family's
    simple bound is `'exact'` too; otherwise the gap is an upper estimate, and
@@ -268,7 +268,9 @@ FROM jobs_input;
 A heuristic that is near-optimal on small instances is not guaranteed to be on
 large ones, but one that is far off on small ones will not improve with size.
 For knapsack, keep the instance inside the DP limits (integers, or units scaled
-down: pallets rather than grams) if you need the proven optimum.
+down: pallets rather than grams) if you need the proven optimum. Every decimal
+place multiplies the table by ten; past six places (or 1/3) the weights are
+rounded and the answer is `'heuristic'`.
 
 ## What optimizing buys — the weak member
 

@@ -19,11 +19,13 @@ One dimension, signature `(values DOUBLE[], weights DOUBLE[], capacity DOUBLE)`:
 | `opt_knapsack_by` | Table macro: one row per item (`selection` schema) | Default algorithm `best_of`, which pays the DP per group |
 | `opt_knapsack_objectives_by` | Table macro: `total_value`, `total_weight`, `items_selected`, `bound`, `gap`, `proven_optimal` | Comparing members |
 
-**Limits of `best_of`:** the DP runs only when its table, items × (capacity + 1) cells in the finest unit
-among 1, 0.1, …, 0.0001 that makes every weight whole, is at most 50 million cells and fits within
+**Limits of `best_of`:** the DP runs only when its table, items × (capacity + 1) cells in the coarsest unit
+among 1, 0.1, …, 0.000001 that makes every weight whole (0.0001, rounding weights up, when there is none or
+that table would pass a limit), is at most 50 million cells and fits within
 `anofox_optimize_knapsack_max_memory` (default `'512MB'`, `'64MB'` in DuckDB-Wasm). Past either limit, or
-with weights finer than 0.0001, or when the DP's answer summed over capacity in doubles and was repaired,
-it returns `heuristic` without raising. Time and memory grow with items × capacity.
+with weights rounded to 0.0001 (1/3, nine decimals), or when the DP's answer summed over capacity in doubles
+(0.1 + 0.2 + 0.3 > 0.6) and was repaired, it returns `heuristic` without raising. Tonnes to the gram (six
+decimals) are proven while the table stays within the limits. Time and memory grow with items × capacity.
 
 Several dimensions, signature `(values DOUBLE[], weights DOUBLE[][], capacity DOUBLE[])`:
 
@@ -48,7 +50,7 @@ taken fractionally) and `gap = (bound - total_value) / max(|total_value|, 1)`, a
 
 | File | Description | Data Source |
 |------|-------------|-------------|
-| [`synthetic_knapsack_examples.sql`](synthetic_knapsack_examples.sql) | Two depot vans (16 and 5 shipments, payload 20, optimum by enumerating every subset), the Dantzig bound recomputed in SQL, and a truck over 1000 kg and 20 m³ (14 consignments, optimum 1677 by enumerating 2^14 loads); 31 checks | Synthetic, deterministic |
+| [`synthetic_knapsack_examples.sql`](synthetic_knapsack_examples.sql) | Two depot vans (16 and 5 shipments, payload 20, optimum by enumerating every subset), the Dantzig bound recomputed in SQL, a 3.5 t parcel van weighed in tonnes to the gram (optimum 386 proven by enumerating 2^12 loads, best_of `exact`; thirds and 0.1 + 0.2 + 0.3 > 0.6 stay `heuristic`), and a truck over 1000 kg and 20 m³ (14 consignments, optimum 1677 by enumerating 2^14 loads); 36 checks | Synthetic, deterministic |
 
 The spread: north van `greedy_value` 42, `greedy_ratio` 54, `best_of` 56 (optimum); south van 27, 31, 36
 (optimum). Truck: `greedy_dominant` 1102 (34% below), `greedy_surrogate` 1534, `exact` and `best_of`
