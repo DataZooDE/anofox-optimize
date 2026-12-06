@@ -107,6 +107,59 @@ JOIN packed p USING (warehouse_id);
 
 Each group is solved independently, and DuckDB parallelises the groups.
 
+## Families that read several tables
+
+The planning families take their inputs the way an ERP stores them, as
+separate tables, and their `_by` macros take the **table names**:
+
+| family | tables | guide |
+|---|---|---|
+| `opt_lotsize_by` | demand `(item, period, qty)`, items `(item, holding_cost, setup_cost, …)`, usage `(item, resource, time_per_unit)`, capacity `(resource, period, available)`; optional `bom_data :=` `(parent_material_id, child_material_id, quantity_per)` | [lot sizing](families/lotsize.md) |
+| `opt_transport_by` | supply `(source, qty)`, demand `(sink, qty, priority)`, lanes `(source, sink, unit_cost)` | [supply allocation](families/transport.md) |
+| `opt_mckp_by` | one table, one row per option, with one cost column per budget | [multiple-choice knapsack](families/mckp.md) |
+| `opt_knapsack_md_by`, `opt_pack_vector_by` | one row per item **and** dimension, plus the capacities | [multi-dimensional](families/multidim.md) |
+
+Three rules hold for all of them:
+
+- **The macro does the ordering.** Rows are sorted by their keys (item and
+  period, source and sink, unit and option) before they become lists, so you
+  never build the lists yourself, and the long form comes back in that order
+  (`row_order`).
+- **Missing is not zero, except where the guide says so.** A missing demand
+  row is 0; a resource missing a period in `capacity_data` is an **error**, not
+  an idle machine, because a silent 0 would make every plan infeasible for the
+  wrong reason. A lane that is not in the lanes table does not exist.
+- **Keys must join.** An item in the demand with no row in the items table,
+  or a lane naming an unknown plant, raises an error naming the key.
+
+A bakery plan, straight from four tables:
+
+```sql
+SELECT item, period, demand, production, inventory
+FROM opt_lotsize_by('lot_demand', 'lot_items', 'lot_usage', 'lot_capacity')
+WHERE item = 'bread' ORDER BY row_order;
+```
+
+The long form is a table like any other, so checking it against your own
+tables is a join. Here the oven's load per day, recomputed from the plan and
+`lot_usage`, set-up time included:
+
+```sql
+WITH plan AS (
+    SELECT item, period, production, setup
+    FROM opt_lotsize_by('lot_demand', 'lot_items', 'lot_usage', 'lot_capacity')
+)
+SELECT c.period, c.available,
+       list_sum(list(p.production * u.time_per_unit + CASE WHEN p.setup THEN i.setup_time ELSE 0 END
+                     ORDER BY p.item)) AS load
+FROM plan p
+JOIN lot_usage u USING (item)
+JOIN lot_items i USING (item)
+JOIN lot_capacity c ON c.resource = u.resource AND c.period = p.period
+GROUP BY c.period, c.available
+ORDER BY c.period;
+```
+
 ## Unpacking a struct result
 
 Every function returns a struct. Pull fields with dot notation, and unnest

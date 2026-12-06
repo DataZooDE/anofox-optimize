@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Runnable, self-checking examples** in `examples/<family>/` (anofox-forecast's layout): for every family a
+  README and a `synthetic_<family>_examples.sql` script that walks a business case from the scalar call to the
+  `_by` long form and the `_objectives_by` comparison, plus `examples/certificates/` for `guarantee`, `bound`,
+  `gap`, the solver settings, `refused` and infeasible results. Each script asserts its own results:
+  feasibility summed in item order, an optimum proven in SQL, the weak member measurably worse.
+- `make check-docs` (and the CI doc-snippet job, on both DuckDB lines) runs every example script whole and fails
+  on an error, on a false check, on a script that asserts nothing, and on a canonical function that no example
+  names. The `examples/*/README.md` SQL blocks are checked like any doc.
+- Docs: a theory page on the LP/MIP families and the result certificate (`docs/theory/06-lp-mip-families.md`);
+  the multi-table inputs of the planning families in *Working With Your Tables*; feasibility checks for
+  allocation and lot sizing and a table of what each `guarantee` claims in *Validating Results*; the new members'
+  limits, bounds and complexity in *Complexity and Limits*; the family guides indexed.
+
 ## v2026.12.05
 
 A breaking release: an LP/MIP backend behind fixed problem templates, a checkable claim on every result, explicit

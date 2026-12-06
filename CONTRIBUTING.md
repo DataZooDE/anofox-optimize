@@ -24,8 +24,15 @@ Read `AGENTS.md` first — it records the rules that shape this library.
 6. **Update the skill that mentions it** in `plugins/anofox-optimize/skills/`
    (a new member goes in `anofox-optimize-solve`'s member table at least, and
    in the recipe or comparison where it is the right choice).
-7. Run `make check-docs`: every SQL example in the README, `docs/` and the
-   skills runs against the build, and every function must be covered by a skill.
+7. **Extend the family's runnable example** in `examples/<family>/`: show the
+   new member in the script and in its README table, and keep the script's
+   assertions (feasibility in item order, an optimum proven in SQL, the weak
+   member measurably worse) true. Deterministic data only: VALUES or `hash()`,
+   never `random()`.
+8. Run `make check-docs`: every SQL example in the README, `docs/`, `examples/`
+   and the skills runs against the build, every `examples/**/*.sql` script runs
+   with its checks, and every function must be covered by a skill and by an
+   example.
 
 ## Building
 

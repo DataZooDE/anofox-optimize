@@ -14,6 +14,11 @@ Ported from anofox-forecast's scripts/check_doc_snippets.py and extended. Three 
    canonical or its opt_ name), and plugin.json and every SKILL.md carry the
    same version as the newest released `## vYYYY.MM.DD` heading in CHANGELOG.md. A skill that
    lags the extension it describes is the drift this repo's AGENTS.md warns about.
+4. Every runnable example, examples/<family>/*.sql (anofox-forecast's layout), runs as a whole
+   script, without fixtures, and every check in it holds. The examples assert their own results
+   (feasibility, an independently proven optimum, the weak member being worse), so a script
+   that runs but reports false FAILs exactly like a ```sql block. On a full scan every canonical
+   function must appear in at least one example (script or README), by either name.
 
 A block also FAILs when it runs but returns a row made only of booleans with one of them
 false: such a row is a check (`... AS within_capacity`), and an example check that reports
@@ -48,7 +53,10 @@ REMOVED_NAMES_FILE = os.path.join(SUPPORT_DIR, "removed_names.txt")
 
 PLUGIN_DIR = os.path.join("plugins", "anofox-optimize")
 SKILLS_DIR = os.path.join(PLUGIN_DIR, "skills")
-DEFAULT_SCAN_DIRS = ["docs", SKILLS_DIR]
+EXAMPLES_DIR = "examples"
+DEFAULT_SCAN_DIRS = ["docs", SKILLS_DIR, EXAMPLES_DIR]
+# Not covered by an example: they decide nothing.
+EXAMPLE_EXEMPT = {"anofox_optimize_version", "anofox_optimize_matrix_from_triples"}
 
 FENCE_RE = re.compile(r"^```[ \t]*([A-Za-z0-9_+-]*)[ \t]*$")
 SETUP_RE = re.compile(r"\b(CREATE\s+(OR\s+REPLACE\s+)?(TEMP\s+|TEMPORARY\s+)?(TABLE|VIEW|MACRO)|INSERT)\b", re.I)
@@ -196,6 +204,14 @@ def false_checks(stdout):
     return failed
 
 
+def _all_bool(line):
+    try:
+        row = json.loads(line)
+    except ValueError:
+        return False
+    return bool(row) and all(isinstance(v, bool) for v in row.values())
+
+
 def first_error_line(stderr, stdout):
     for stream in (stderr, stdout):
         for line in stream.splitlines():
@@ -217,6 +233,27 @@ def collect_name_mentions(rel_path, text):
         mentions += [(m.group(1), i + 1) for m in BACKTICK_IDENT_RE.finditer(line)]
         mentions += [(m.group(1), i + 1) for m in CALL_IDENT_RE.finditer(line)]
     return mentions
+
+
+def example_scripts():
+    root = os.path.join(REPO_ROOT, EXAMPLES_DIR)
+    return [os.path.relpath(os.path.join(r, n), REPO_ROOT)
+            for r, ds, ns in sorted(os.walk(root)) for n in sorted(ns) if n.endswith(".sql")]
+
+
+def example_coverage_failures(canonical):
+    """Canonical functions that no example script or example README names."""
+    mentioned = set()
+    for r, _, ns in os.walk(os.path.join(REPO_ROOT, EXAMPLES_DIR)):
+        for n in ns:
+            if n.endswith((".sql", ".md")):
+                mentioned |= set(IDENT_RE.findall(read_text(os.path.join(r, n))))
+    out = []
+    for name in sorted(canonical - EXAMPLE_EXEMPT):
+        short = "opt_" + name[len("anofox_optimize_"):]
+        if name not in mentioned and short not in mentioned:
+            out.append(f"no example covers {name} (or {short})")
+    return out
 
 
 def plugin_checks(canonical):
@@ -263,6 +300,8 @@ def main():
     db = DuckDB(os.path.abspath(args.duckdb), os.path.abspath(args.extension) if args.extension else None)
     full_scan = not args.files
     files = args.files or default_scan_files()
+    scripts = example_scripts() if full_scan else [f for f in files if f.endswith(".sql")]
+    files = [f for f in files if not f.endswith(".sql")]
 
     fixtures = read_text(FIXTURES_FILE) if os.path.exists(FIXTURES_FILE) else ""
     fixture_names = set(CREATE_NAME_RE.findall(strip_sql_comments(fixtures)))
@@ -323,7 +362,27 @@ def main():
                 if name:
                     setup_accum.append((name, block))
 
+    for rel in scripts:
+        text = read_text(os.path.join(REPO_ROOT, rel))
+        for name, line_no in collect_name_mentions(rel, text):
+            if name not in registered and name not in removed_names:
+                add("FAIL", rel, line_no, "", f"unknown function name {name}")
+        rc, out, err = db.run(text, timeout=300, mode="-jsonlines")
+        checks = [k for k in false_checks(out)]
+        n_checks = sum(len(json.loads(l)) for l in out.splitlines()
+                       if l.startswith("{") and _all_bool(l))
+        if rc != 0:
+            add("FAIL", rel, "", "example script", first_error_line(err, out))
+        elif checks:
+            add("FAIL", rel, "", "example script", "check returned false: " + ", ".join(checks))
+        elif n_checks == 0:
+            add("FAIL", rel, "", "example script", "asserts nothing: no all-boolean check row")
+        else:
+            add("PASS", rel, "", "example script", f"{n_checks} checks")
+
     if full_scan:
+        for detail in example_coverage_failures(canonical):
+            add("FAIL", EXAMPLES_DIR, "", "", detail)
         for key in sorted(expected_errors - all_keys):
             add("STALE", key.split("\t", 1)[0], "", "", f"stale expected_errors.txt entry: {key}")
         for key in sorted(synopsis_keys - all_keys):
