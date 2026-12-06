@@ -45,7 +45,7 @@ else is heuristic, with a simple proven bound where one is cheap:
 | wave | the fractional relaxation of the priority-weighted mean wave (orders split across waves, highest priority per unit first) |
 | knapsack | Dantzig: the LP relaxation of total value |
 | sequence | the cheapest incoming setups less the largest (or likewise outgoing), whichever is larger |
-| schedule | with at most 10 jobs the proven optimum (each member runs `schedule_exact`'s dynamic program to certify its own order, about 2 ms per call at 10 jobs); above that, each job's cheapest incoming setup plus processing time against its due date, the last job against the sum of those (a makespan bound), which ignores how setups delay later jobs and is often 0; NULL with negative priorities or setups |
+| schedule | with at most 10 jobs the proven optimum (each member runs `schedule_exact`'s dynamic program to certify its own order, about 2 ms per call at 10 jobs); above that, each job's cheapest incoming setup plus processing time against its due date, the last job against the sum of those (a makespan bound), which ignores how setups delay later jobs and is often 0 (negative priorities and setup times are rejected) |
 | assortment, portfolio | none (NULL) |
 | mckp, knapsack_md | the LP relaxation's value (the MIP's bound when the MIP ran) |
 | lotsize | the LP relaxation of total cost (the MIP's bound for `exact`): weak, because a fractional setup is cheap |

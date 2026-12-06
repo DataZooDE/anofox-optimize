@@ -184,3 +184,19 @@ WHERE (inst, algo) IN (('p6', 'local_search'), ('p6', 'edd'), ('s5', 'best_of'))
 p6	edd	heuristic	0.902755
 p6	local_search	exact	0.0
 s5	best_of	heuristic	0.145455
+
+# Negative priorities and setup times are nonsense, like a negative processing
+# time: a negative priority rewards lateness, a negative setup runs the clock
+# backwards. Either makes tardiness non-monotone in time, so schedule_exact's
+# pruning would be unsound and could label a wrong order 'exact'. Reject them.
+statement error
+SELECT opt_schedule_exact([2.0,3.0]::DOUBLE[], [1.0,1.0]::DOUBLE[], [1.0,-1.0]::DOUBLE[],
+                          [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]::DOUBLE[], 2);
+----
+priority
+
+statement error
+SELECT opt_schedule_edd([2.0,3.0]::DOUBLE[], [1.0,1.0]::DOUBLE[], [1.0,1.0]::DOUBLE[],
+                        [0.0,0.0,0.0,0.0,0.0,-1.0,0.0,0.0,0.0]::DOUBLE[], 2);
+----
+setup

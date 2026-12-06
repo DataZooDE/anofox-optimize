@@ -504,6 +504,20 @@ static void AddSchedulingFunction(ExtensionLoader &loader, const string &name,
 					        "duration would let the clock run backwards",
 					        static_cast<uint64_t>(i), inst.processing[i]);
 				    }
+				    if (inst.priority[i] < 0) {
+					    throw InvalidInputException(
+					        "job %llu has priority %f — must be >= 0; a negative priority rewards "
+					        "lateness, which makes schedule_exact's pruning unsound",
+					        static_cast<uint64_t>(i), inst.priority[i]);
+				    }
+			    }
+			    for (idx_t k = 0; k < inst.setup.size(); k++) {
+				    if (inst.setup[k] < 0) {
+					    throw InvalidInputException(
+					        "setup matrix entry %llu is %f — must be >= 0; a negative setup time "
+					        "would let the clock run backwards",
+					        static_cast<uint64_t>(k), inst.setup[k]);
+				    }
 			    }
 
 			    const auto s = inst.n == 0 ? Schedule {} : fn(inst);
@@ -549,8 +563,8 @@ void RegisterSchedulingFunctions(ExtensionLoader &loader) {
 	    "START: setup[i*(n+1)+j] is the cost of running job j-1 after job i-1, and row "
 	    "0 is the cost of running a job first. Returns a 1-based job order (jobs[order[i]] is the i-th job to run), the total "
 	    "priority-weighted tardiness of that order, and its makespan. The result ends with guarantee, "
-	    "bound and gap on total_weighted_tardiness: bound is a LOWER bound, NULL when a priority or a setup is "
-	    "negative. With at most " + std::to_string(SCHEDULE_BOUND_EXACT_MAX_JOBS) +
+	    "bound and gap on total_weighted_tardiness: bound is a LOWER bound. Processing times, priorities and setup "
+	    "times must be >= 0 (a negative one is an error). With at most " + std::to_string(SCHEDULE_BOUND_EXACT_MAX_JOBS) +
 	    " jobs it is the PROVEN OPTIMUM: every member runs schedule_exact's dynamic program to certify its "
 	    "own order (it still returns that order), which costs about 2 ms per call at 10 jobs, far more than "
 	    "the dispatch rules themselves. Above that (or if the program's label budget runs out) it is a "
