@@ -80,3 +80,118 @@ query I
 SELECT opt_sequence_two_opt([0.0], 1).total_setup;
 ----
 0
+
+# ── exact: Held-Karp over one-way (asymmetric) setups ───────────────────────
+#
+# One-way setups: the cost of j after i is unrelated to the cost of i after j
+# (light-to-dark colour changes, allergen clean-downs). 2-opt reverses a
+# segment, so every setup inside it is then paid BACKWARDS: on such a matrix
+# its moves are blind, and nearest-neighbour strands expensive jobs. Here the
+# optimum (10, found below by trying every order in plain SQL, independent of
+# the extension) is far below every heuristic (29 to 35).
+statement ok
+CREATE TABLE oneway AS SELECT [
+  0.0, 17.0, 13.0, 17.0,  4.0, 13.0,  5.0,
+  4.0,  0.0,  9.0,  3.0,  2.0,  5.0,  6.0,
+ 17.0, 17.0,  0.0, 18.0,  1.0, 15.0,  5.0,
+ 10.0, 11.0, 14.0,  0.0,  3.0,  3.0,  2.0,
+  1.0, 10.0, 20.0,  9.0,  0.0, 15.0, 13.0,
+  5.0, 17.0,  1.0, 12.0, 20.0,  0.0,  9.0,
+ 16.0,  9.0, 12.0,  7.0, 20.0,  2.0,  0.0]::DOUBLE[] AS setup, 7::BIGINT AS n;
+
+# The optimum by brute force: every order of the 7 jobs (an open path, any
+# first job, no return), the setups summed along it.
+statement ok
+CREATE TABLE oneway_opt AS
+WITH RECURSIVE p(last, seen, cost) AS (
+    SELECT i, [i], 0.0::DOUBLE FROM range(0, 7) t(i)
+    UNION ALL
+    SELECT j, list_append(seen, j), cost + (SELECT setup[p.last * 7 + j + 1] FROM oneway)
+    FROM p, range(0, 7) t(j) WHERE NOT list_contains(seen, j))
+SELECT min(cost) AS optimum, count(*) AS orders FROM p WHERE len(seen) = 7;
+
+query RI
+FROM oneway_opt;
+----
+10.0	5040
+
+# exact meets the optimum and says so; every heuristic is measurably above it.
+query TRRRRRR
+SELECT r.guarantee, r.total_setup, r.bound, r.gap,
+       opt_sequence_two_opt(setup, n).total_setup, opt_sequence_nearest_neighbour(setup, n).total_setup,
+       opt_sequence_as_given(setup, n).total_setup
+FROM (SELECT opt_sequence_exact(setup, n) AS r, setup, n FROM oneway);
+----
+exact	10.0	10.0	0.0	29.0	35.0	56.0
+
+query I
+SELECT opt_sequence_exact(setup, n).total_setup = optimum
+   AND opt_sequence_two_opt(setup, n).total_setup > optimum
+   AND opt_sequence_nearest_neighbour(setup, n).total_setup > optimum
+FROM oneway, oneway_opt;
+----
+true
+
+# The order exact returns is a permutation and achieves the total it claims.
+query I
+WITH r AS (SELECT opt_sequence_exact(setup, n) AS r, setup, n FROM oneway)
+SELECT len(list_distinct(r."order")) = n AND len(r."order") = n
+   AND list_sum([setup[(r."order"[k] - 1) * n + r."order"[k + 1]] FOR k IN range(1, n::INTEGER)]) = r.total_setup
+FROM r;
+----
+true
+
+# best_of runs exact inside its limit, so it finds the optimum too and is proven.
+query TR
+SELECT r.guarantee, r.total_setup FROM (SELECT opt_sequence_best_of(setup, n) AS r FROM oneway);
+----
+exact	10.0
+
+# Many small one-way instances (arithmetic costs, no hash, the same on every
+# DuckDB line): exact equals brute force on every one, and best_of with it.
+statement ok
+CREATE TABLE small AS
+SELECT seed, list(CASE WHEN i = j THEN 0.0 ELSE ((i * 7 + j * 13 + seed * 31 + i * j * seed) % 17)::DOUBLE END
+                  ORDER BY i, j) AS setup
+FROM range(0, 40) s(seed), range(0, 6) a(i), range(0, 6) b(j) GROUP BY seed;
+
+query II
+WITH RECURSIVE p(seed, last, seen, cost) AS (
+    SELECT seed, i, [i], 0.0::DOUBLE FROM small, range(0, 6) t(i)
+    UNION ALL
+    SELECT p.seed, j, list_append(seen, j), cost + small.setup[p.last * 6 + j + 1]
+    FROM p JOIN small USING (seed), range(0, 6) t(j) WHERE NOT list_contains(seen, j)),
+     brute AS (SELECT seed, min(cost) AS optimum FROM p WHERE len(seen) = 6 GROUP BY seed)
+SELECT count(*) FILTER (WHERE opt_sequence_exact(setup, 6).total_setup <> optimum
+                           OR opt_sequence_best_of(setup, 6).total_setup <> optimum
+                           OR opt_sequence_exact(setup, 6).guarantee <> 'exact'),
+       count(*) FILTER (WHERE opt_sequence_two_opt(setup, 6).total_setup > optimum)
+           > 0
+FROM small JOIN brute USING (seed);
+----
+0	1
+
+# Above its limit exact REFUSES: guarantee 'refused' and every other field NULL.
+# best_of still answers there, heuristically.
+query TTTT
+SELECT r.guarantee, r."order" IS NULL AND r.total_setup IS NULL, r.bound IS NULL AND r.gap IS NULL,
+       opt_sequence_best_of(m, 16).guarantee
+FROM (SELECT list_resize([]::DOUBLE[], 256, 1.0) AS m) t, LATERAL (SELECT opt_sequence_exact(m, 16) AS r);
+----
+refused	true	true	heuristic
+
+# At the limit itself it answers (15 jobs: 2^15 * 15 states).
+query T
+SELECT opt_sequence_exact(list_resize([]::DOUBLE[], 225, 1.0), 15).guarantee;
+----
+exact
+
+query I
+SELECT opt_sequence_exact([]::DOUBLE[], 0).total_setup;
+----
+0
+
+query T
+SELECT opt_sequence_exact([0.0], 1).guarantee;
+----
+exact
