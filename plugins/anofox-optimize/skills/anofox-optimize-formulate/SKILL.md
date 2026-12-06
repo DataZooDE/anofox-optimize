@@ -162,11 +162,19 @@ opt_sequence_<member>(setup_matrix DOUBLE[], n_jobs BIGINT)
   -> STRUCT("order" BIGINT[], total_setup DOUBLE)     -- n×n row-major, setup[i*n+j] = i then j
 ```
 
-Members: `as_given` (the order the list is given in), `nearest_neighbour`,
-`two_opt`, `best_of`. There is no exact sequencing member.
+The objective is an open path: any job first, the first has no setup, no
+return. Setups may be one-way (asymmetric). Members: `as_given` (the order the
+list is given in), `nearest_neighbour`, `two_opt`, `exact` (Held-Karp, the
+proven optimum; above **15 jobs** it returns `guarantee = 'refused'` with every
+other field NULL) and `best_of` (runs `exact` up to 15 jobs, so it is proven
+there; above, the best heuristic). With one-way setups the heuristics are weak:
+2-opt reverses segments and so pays every setup inside them backwards, and the
+best heuristic was measured at 1.34x to 2.2x the optimum in 13 of 36 asymmetric
+variants. Past 15 jobs, say that the order is a heuristic one.
 
 ```sql
-SELECT opt_sequence_best_of([0.0, 4.0, 1.0,  2.0, 0.0, 5.0,  3.0, 1.0, 0.0], 3) AS r;
+SELECT opt_sequence_best_of([0.0, 4.0, 1.0,  2.0, 0.0, 5.0,  3.0, 1.0, 0.0], 3) AS r,
+       opt_sequence_exact([0.0, 4.0, 1.0,  2.0, 0.0, 5.0,  3.0, 1.0, 0.0], 3).guarantee AS proven;
 ```
 
 ### Due-date scheduling with setups — `schedule_*`

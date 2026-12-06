@@ -330,7 +330,7 @@ vector<Family> Families() {
 	     "data: one row per item with an id unique per group, a value (finite) and a weight (finite, >= 0); a capacity (finite, >= 0).",
 	     "0/1: each item is taken whole or not at all, under one capacity, and values add up. Exact only when the dynamic program runs on exact integer units within its limits; otherwise labelled heuristic with a Dantzig upper bound."},
 	    {"sequence",
-	     {"as_given", "best_of", "nearest_neighbour", "two_opt"},
+	     {"as_given", "best_of", "exact", "nearest_neighbour", "two_opt"},
 	     SEQUENCE_PARAMETERS,
 	     SEQUENCE_DEFAULTS,
 	     {"data", "item_col", "setup_data", "ignore_due", "group_col", "algorithms"},
@@ -352,7 +352,10 @@ vector<Family> Families() {
 	     "'(SELECT ...)' with columns from_id, to_id, value: the cost of running to_id right after from_id; a "
 	     "missing pair costs 0. Due dates are not part of the objective, so data with a column named due, "
 	     "due_date or deadline (any case) is refused with an error naming schedule_by, which weighs setups "
-	     "against due dates; ignore_due := true sequences it anyway." +
+	     "against due dates; ignore_due := true sequences it anyway. 'exact' (and the default best_of, which runs "
+	     "it) proves the optimum for groups of at most 15 items; above that 'exact' is refused and its group has "
+	     "no rows here (the objectives show guarantee 'refused' as proven_optimal 0 and NULL values), while "
+	     "best_of falls back to its heuristics." +
 	         std::string(GROUP_NOTE) + CERT_NOTE,
 	     "Table macro: the objective of sequencing per group and algorithm{schema}: the group column, model_id (the "
 	     "algorithm), metric (bound, gap, proven_optimal, total_setup), value, conf_low, "

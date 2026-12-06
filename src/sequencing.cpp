@@ -27,7 +27,17 @@ namespace {
 struct Sequence {
 	vector<idx_t> order;
 	double total_setup = 0;
+	bool proven = false;  // sequence_exact's answer: the proven optimum
+	bool refused = false; // outside sequence_exact's limit: no answer
 };
+
+//! The largest instance sequence_exact solves. Held-Karp keeps one cost and one
+//! predecessor per (set of jobs run, last job): 2^15 * 15 = 491,520 states,
+//! about 4.4 MB (an 8-byte cost and a 1-byte predecessor each), and 2^15 * 15 * 15
+//! = 7.4 million transitions, a few milliseconds natively and well under a second
+//! in DuckDB-Wasm. Each further job doubles both and adds a little: 20 jobs would
+//! need 168 MB, too much for a browser tab.
+constexpr idx_t SEQUENCE_EXACT_MAX_JOBS = 15;
 
 double TotalSetup(const vector<double> &m, idx_t n, const vector<idx_t> &order) {
 	double total = 0;
@@ -102,7 +112,79 @@ Sequence TwoOpt(const vector<double> &m, idx_t n) {
 	return s;
 }
 
+//! The PROVEN optimum by Held-Karp dynamic programming over (set of jobs run,
+//! last job): the cheapest open path through the set that ends at that job.
+//! The objective is the same as every member's: setups summed along the order,
+//! any job first, no return to the start. Unlike 2-opt it never assumes that a
+//! setup costs the same both ways, so one-way setups are handled exactly.
+//! Each state's cost is a prefix sum in path order, the same left-to-right sum
+//! TotalSetup takes, and adding a setup never reorders two prefix costs, so the
+//! minimum survives rounding. Refuses above SEQUENCE_EXACT_MAX_JOBS.
+Sequence ExactSequence(const vector<double> &m, idx_t n) {
+	Sequence s;
+	if (n > SEQUENCE_EXACT_MAX_JOBS) {
+		s.refused = true;
+		return s;
+	}
+	if (n == 1) {
+		s.order = {0};
+		s.proven = true;
+		return s;
+	}
+	const idx_t full = idx_t(1) << n;
+	const double inf = std::numeric_limits<double>::infinity();
+	vector<double> cost(full * n, inf);
+	vector<uint8_t> prev(full * n, 0);
+	for (idx_t j = 0; j < n; j++) {
+		cost[(idx_t(1) << j) * n + j] = 0;
+	}
+	for (idx_t mask = 1; mask < full; mask++) {
+		for (idx_t last = 0; last < n; last++) {
+			const double base = cost[mask * n + last];
+			if (!(mask >> last & 1) || base == inf) {
+				continue;
+			}
+			for (idx_t nxt = 0; nxt < n; nxt++) {
+				if (mask >> nxt & 1) {
+					continue;
+				}
+				const idx_t to = (mask | (idx_t(1) << nxt)) * n + nxt;
+				const double c = base + m[last * n + nxt];
+				if (c < cost[to]) {
+					cost[to] = c;
+					prev[to] = static_cast<uint8_t>(last);
+				}
+			}
+		}
+	}
+	idx_t last = 0;
+	for (idx_t j = 1; j < n; j++) {
+		if (cost[(full - 1) * n + j] < cost[(full - 1) * n + last]) {
+			last = j;
+		}
+	}
+	idx_t mask = full - 1;
+	while (true) {
+		s.order.push_back(last);
+		if (mask == (idx_t(1) << last)) {
+			break;
+		}
+		const idx_t p = prev[mask * n + last];
+		mask ^= idx_t(1) << last;
+		last = p;
+	}
+	std::reverse(s.order.begin(), s.order.end());
+	s.total_setup = TotalSetup(m, n, s.order);
+	s.proven = true;
+	return s;
+}
+
+//! Inside sequence_exact's limit the proven optimum (no heuristic can beat it);
+//! above it the best of the heuristics.
 Sequence BestOfSequence(const vector<double> &m, idx_t n) {
+	if (n <= SEQUENCE_EXACT_MAX_JOBS) {
+		return ExactSequence(m, n);
+	}
 	auto best = TwoOpt(m, n);
 	for (auto candidate : {NearestNeighbour(m, n), AsGiven(m, n)}) {
 		if (candidate.total_setup < best.total_setup) {
@@ -221,6 +303,17 @@ static void AddSequencingFunction(ExtensionLoader &loader, const string &name,
 			    }
 
 			    const auto seq = n == 0 ? Sequence {} : fn(m, n);
+			    if (seq.refused) {
+				    // Outside the member's limit: guarantee 'refused', every other field NULL.
+				    FlatVector::SetNull(order_vec, row, true);
+				    order_out[row].offset = order_offset;
+				    order_out[row].length = 0;
+				    FlatVector::SetNull(duckdb_compat::StructChild(entries[1]), row, true);
+				    PutCertificate(entries, row, Certificate::Refused());
+				    continue;
+			    }
+			    FlatVector::SetNull(order_vec, row, false);
+			    FlatVector::SetNull(duckdb_compat::StructChild(entries[1]), row, false);
 			    setup_out[row] = seq.total_setup;
 			    order_out[row].offset = order_offset;
 			    order_out[row].length = seq.order.size();
@@ -231,7 +324,9 @@ static void AddSequencingFunction(ExtensionLoader &loader, const string &name,
 				    order_child[order_offset + i] = static_cast<int64_t>(seq.order[i] + 1);
 			    }
 			    order_offset += seq.order.size();
-			    PutCertificate(entries, row, CertifyMinimum(seq.total_setup, SetupLowerBound(m, n)));
+			    PutCertificate(entries, row,
+			                   seq.proven ? Certificate::Exact(seq.total_setup)
+			                              : CertifyMinimum(seq.total_setup, SetupLowerBound(m, n)));
 		    }
 		    duckdb_compat::MutableValidity(ListVector::GetEntry(order_vec)).SetAllValid(order_offset);
 		    ListVector::SetListSize(order_vec, order_offset);
@@ -253,13 +348,23 @@ static void AddSequencingFamily(ExtensionLoader &loader, const string &short_nam
 void RegisterSequencingFunctions(ExtensionLoader &loader) {
 	const string matrix_note =
 	    " `setup` is the n*n matrix flattened ROW-MAJOR: setup[i*n+j] is the cost of "
-	    "running job j immediately after job i. Returns a 1-based job order (items[order[i]] is the i-th job to run) and the "
-	    "total setup cost of that order. The result ends with guarantee, bound and gap on total_setup: bound "
-	    "is a LOWER bound (every job but the first is entered once and every job but the last is left once, "
-	    "so the cheapest incoming setups, less the largest of them, or likewise the outgoing ones, whichever "
-	    "is larger), gap = (total_setup - bound) / max(total_setup, 1); guarantee is 'heuristic', or 'exact' "
-	    "when the order meets the bound. No member is exact: the bound ignores that the transitions must form "
-	    "one path, so it is often far below the optimum and a large gap need not mean a poor order.";
+	    "running job j immediately after job i; it need not be symmetric (one-way setups, e.g. light-to-dark "
+	    "colour changes, are the usual case), and the diagonal is ignored. The objective is the total setup of an "
+	    "OPEN path: any job may run first, the first job has no setup, and there is no return to the start. "
+	    "Returns a 1-based job order (items[order[i]] is the i-th job to run) and the "
+	    "total setup cost of that order. The result ends with guarantee, bound and gap on total_setup. For the "
+	    "heuristic members bound is a LOWER bound (every job but the first is entered once and every job but the "
+	    "last is left once, so the cheapest incoming setups, less the largest of them, or likewise the outgoing "
+	    "ones, whichever is larger), gap = (total_setup - bound) / max(total_setup, 1), and guarantee is "
+	    "'heuristic', or 'exact' when the order meets the bound; that bound ignores that the transitions must form "
+	    "one path, so it is often far below the optimum and a large gap need not mean a poor order. sequence_exact "
+	    "(and best_of, which runs it) returns guarantee 'exact', bound = total_setup and gap 0 for at most " +
+	    std::to_string(SEQUENCE_EXACT_MAX_JOBS) +
+	    " jobs; above that sequence_exact returns guarantee 'refused' with every other field NULL.";
+	const string one_way =
+	    " WEAK ON ONE-WAY SETUPS: on asymmetric matrices even the best of the three heuristics was measured at "
+	    "1.34x to 2.2x the optimum in 13 of 36 variants; use sequence_exact (or best_of) up to " +
+	    std::to_string(SEQUENCE_EXACT_MAX_JOBS) + " jobs.";
 	AddSequencingFamily(
 	    loader, "sequence_as_given", AsGiven,
 	    "Sequences jobs in the order given, changing nothing. The do-nothing baseline "
@@ -269,22 +374,37 @@ void RegisterSequencingFunctions(ExtensionLoader &loader) {
 	AddSequencingFamily(
 	    loader, "sequence_nearest_neighbour", NearestNeighbour,
 	    "Sequences jobs by repeatedly jumping to the cheapest unvisited successor, "
-	    "starting from job 0. Fast and usually far better than the given order; its "
-	    "classic failure is stranding an expensive job until last, which it cannot "
-	    "then undo." + matrix_note,
+	    "starting from job 0 (the first row), which it never reconsiders. Fast and usually far better than the "
+	    "given order; its classic failure is stranding an expensive job until last, which it cannot "
+	    "then undo, and with one-way setups a cheap step now can force a dear one back later." + one_way +
+	        matrix_note,
 	    "sequence_nearest_neighbour([0.0,5.0,9.0,5.0,0.0,3.0,9.0,3.0,0.0], 3)");
 	AddSequencingFamily(
 	    loader, "sequence_two_opt", TwoOpt,
 	    "Sequences jobs by nearest-neighbour and then improves with 2-OPT: reverses "
-	    "any segment whose reversal lowers total setup, until none does. The member "
-	    "that can escape a bad greedy start, at O(n^2) per improving pass." +
-	        matrix_note,
+	    "any segment whose reversal lowers total setup, until none does, at O(n^2) per improving pass. A local "
+	    "optimum, not a proven one. 2-opt is built for symmetric costs: reversing a segment makes every setup "
+	    "inside it run BACKWARDS, so with one-way setups most of its moves pay the expensive direction and it "
+	    "often stops where nearest-neighbour left it." + one_way + matrix_note,
 	    "sequence_two_opt([0.0,5.0,9.0,5.0,0.0,3.0,9.0,3.0,0.0], 3)");
 	AddSequencingFamily(
+	    loader, "sequence_exact", ExactSequence,
+	    "The PROVEN OPTIMUM by Held-Karp dynamic programming over (set of jobs run, last job), for symmetric "
+	    "and one-way (asymmetric) setups alike. Sequencing with setups is an asymmetric travelling-salesman "
+	    "path, NP-hard, so this is exponential: LIMIT " +
+	        std::to_string(SEQUENCE_EXACT_MAX_JOBS) +
+	        " jobs (2^n * n states, about 4.4 MB and a few milliseconds at the limit); above it the result is "
+	        "guarantee 'refused' with order, total_setup, bound and gap NULL (use best_of or two_opt)." +
+	        matrix_note,
+	    "sequence_exact([0.0,5.0,9.0,5.0,0.0,3.0,9.0,3.0,0.0], 3)");
+	AddSequencingFamily(
 	    loader, "sequence_best_of", BestOfSequence,
-	    "Runs every sequencing algorithm in this family and returns whichever had the "
-	    "lowest total setup. Costs the sum of the parts and never loses to any single "
-	    "member." + matrix_note,
+	    "For at most " + std::to_string(SEQUENCE_EXACT_MAX_JOBS) +
+	        " jobs runs sequence_exact and returns the proven optimum (guarantee 'exact'). Above that runs the "
+	        "heuristics (two_opt, nearest_neighbour, as_given) and returns whichever had the lowest total setup: "
+	        "it never loses to any of them, but it is only as good as they are, and on one-way setups they were "
+	        "measured at 1.34x to 2.2x the optimum in 13 of 36 asymmetric variants." +
+	        matrix_note,
 	    "sequence_best_of([0.0,5.0,9.0,5.0,0.0,3.0,9.0,3.0,0.0], 3)");
 }
 

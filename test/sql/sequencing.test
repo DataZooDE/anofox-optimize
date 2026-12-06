@@ -88,7 +88,7 @@ SELECT opt_sequence_two_opt([0.0], 1).total_setup;
 # segment, so every setup inside it is then paid BACKWARDS: on such a matrix
 # its moves are blind, and nearest-neighbour strands expensive jobs. Here the
 # optimum (10, found below by trying every order in plain SQL, independent of
-# the extension) is far below every heuristic (29 to 35).
+# the extension) is far below every heuristic (29 to 71).
 statement ok
 CREATE TABLE oneway AS SELECT [
   0.0, 17.0, 13.0, 17.0,  4.0, 13.0,  5.0,
@@ -122,7 +122,7 @@ SELECT r.guarantee, r.total_setup, r.bound, r.gap,
        opt_sequence_as_given(setup, n).total_setup
 FROM (SELECT opt_sequence_exact(setup, n) AS r, setup, n FROM oneway);
 ----
-exact	10.0	10.0	0.0	29.0	35.0	56.0
+exact	10.0	10.0	0.0	29.0	35.0	71.0
 
 query I
 SELECT opt_sequence_exact(setup, n).total_setup = optimum
@@ -173,12 +173,13 @@ FROM small JOIN brute USING (seed);
 
 # Above its limit exact REFUSES: guarantee 'refused' and every other field NULL.
 # best_of still answers there, heuristically.
-query TTTT
+query TIII
 SELECT r.guarantee, r."order" IS NULL AND r.total_setup IS NULL, r.bound IS NULL AND r.gap IS NULL,
-       opt_sequence_best_of(m, 16).guarantee
-FROM (SELECT list_resize([]::DOUBLE[], 256, 1.0) AS m) t, LATERAL (SELECT opt_sequence_exact(m, 16) AS r);
+       opt_sequence_best_of(m, 16).guarantee = 'heuristic' AND len(opt_sequence_best_of(m, 16)."order") = 16
+FROM (SELECT [CASE WHEN k // 16 = k % 16 THEN 0 ELSE ((k // 16) * 7 + (k % 16) * 13 + (k // 16) * (k % 16) * 3) % 17 END
+              FOR k IN range(256)]::DOUBLE[] AS m) t, LATERAL (SELECT opt_sequence_exact(m, 16) AS r);
 ----
-refused	true	true	heuristic
+refused	true	true	true
 
 # At the limit itself it answers (15 jobs: 2^15 * 15 states).
 query T

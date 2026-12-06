@@ -5,9 +5,10 @@
 
 ## Exact vs heuristic
 
-Two combinatorial functions can return a proven optimum: `schedule_exact`,
-which refuses what it cannot solve, and `knapsack_best_of` (alias
-`knapsack_exact`), only when its dynamic program ran. The LP/MIP-backed
+Four combinatorial functions can return a proven optimum: `schedule_exact`,
+which refuses what it cannot solve, `sequence_exact`, which refuses above 15
+jobs, `sequence_best_of`, which runs `sequence_exact` up to 15 jobs, and
+`knapsack_best_of` (alias `knapsack_exact`), only when its dynamic program ran. The LP/MIP-backed
 members below prove optimality through HiGHS, within their limits and the time
 limit ([LP/MIP families](06-lp-mip-families.md)).
 
@@ -15,6 +16,8 @@ limit ([LP/MIP families](06-lp-mip-families.md)).
 |---|---|---|---|
 | `knapsack_best_of` (alias `knapsack_exact`) | where the DP runs: proven optimum for weights in multiples of 0.0001 whose sums are exact in doubles; finer weights are rounded up for the DP and then carry no optimality guarantee, and decimal ones such as 0.1 can fall short (fits means summed in doubles, so 0.1 + 0.2 > 0.3) | O(n · capacity) | the DP runs up to **50 million cells** and within `anofox_optimize_knapsack_max_memory` (default `'512MB'`, `'64MB'` in DuckDB-Wasm); past them, the best greedy answer, labelled `'heuristic'` with the Dantzig bound |
 | `schedule_exact` | proven optimum | exponential | refuses above **14 jobs** |
+| `sequence_exact` | proven optimum, symmetric or one-way setups | O(2ⁿ · n²) time, 2ⁿ · n states | above **15 jobs** returns `guarantee = 'refused'`, every other field NULL |
+| `sequence_best_of` | proven optimum up to 15 jobs (it runs `sequence_exact`) | as `sequence_exact`, then the heuristics | above 15 jobs the best heuristic, `'heuristic'` |
 | `mckp_exact` | proven optimum | DP O(options · budget) with one budget and whole-number costs; else a MIP | DP up to 20 million unit·budget cells; MIP refused above **20000 options** |
 | `mckp_lp_rounding` | none unless it meets the LP bound | one LP | refused above **100000 options** |
 | `lotsize_exact` | proven optimum (for the sample of scenarios given) | MIP | refused above **5000 variables** |
@@ -44,7 +47,7 @@ else is heuristic, with a simple proven bound where one is cheap:
 | pack | L1: `ceil(sum of sizes / capacity)` bins |
 | wave | the fractional relaxation of the priority-weighted mean wave (orders split across waves, highest priority per unit first) |
 | knapsack | Dantzig: the LP relaxation of total value |
-| sequence | the cheapest incoming setups less the largest (or likewise outgoing), whichever is larger |
+| sequence | the cheapest incoming setups less the largest (or likewise outgoing), whichever is larger (the heuristic members; `exact` and `best_of` up to 15 jobs report bound = total_setup) |
 | schedule | each job's cheapest incoming setup plus processing time against its due date, the last job against the sum of those (a makespan bound); NULL with negative priorities or setups |
 | assortment, portfolio | none (NULL) |
 | mckp, knapsack_md | the LP relaxation's value (the MIP's bound when the MIP ran) |
@@ -78,8 +81,30 @@ greedy answer, labelled `'heuristic'`.
 over subsets of jobs, so cost roughly doubles per additional job regardless of
 the numbers involved.
 
+**Sequencing's cost scales with job count too.** `sequence_exact` is the same
+state space without the frontier, so it stops at 15 (below).
+
 This is the difference between *weakly* and *strongly* NP-hard, and it is the
 reason one exact solver is practical at 60 items while the other stops at 14.
+
+## Why `sequence_exact` stops at 15
+
+Sequencing with setups is an asymmetric travelling-salesman path: no clock, so
+the textbook Held-Karp is correct and one cost per (set, last job) suffices.
+At 15 jobs that is `2¹⁵ · 15` = 491,520 states, about 4.4 MB (an 8-byte cost
+and a 1-byte predecessor each), and 7.4 million transitions: milliseconds
+natively, well under a second in DuckDB-Wasm. Every further job doubles both;
+20 jobs would need 168 MB, too much for a browser tab. Above 15 it returns
+`guarantee = 'refused'` with every other field NULL rather than raising, so a
+query over many groups still answers the ones within the limit, and
+`sequence_best_of` falls back to its heuristics there.
+
+The heuristics are the reason the exact member exists. With **one-way**
+setups (light-to-dark colour changes, allergen clean-downs) 2-opt is blind:
+reversing a segment runs every setup inside it backwards, so most moves pay
+the expensive direction. The best of the three heuristics was measured at
+1.34x to 2.2x the optimum in 13 of 36 asymmetric variants;
+`examples/sequencing/` has a paint line where it is 130 minutes against 59.
 
 ## Why `schedule_exact` stops at 14 and not 20
 
@@ -107,7 +132,8 @@ silence.
 | | `exact` | O(n · capacity) | pseudo-polynomial |
 | `wave_*` | all | O(n log n) | ranking rules |
 | `sequence_*` | `nearest_neighbour` | O(n²) | |
-| | `two_opt` | O(n²) per improving pass | |
+| | `two_opt` | O(n²) per improving pass | weak on one-way setups |
+| | `exact` | O(2ⁿ · n²) | ≤ 15 jobs; `best_of` runs it up to 15 |
 | `schedule_*` | `edd`, `wspt` | O(n log n) | ignore setups |
 | | `atcs` | O(n²) | evaluates all candidates per step |
 | | `local_search` | O(n²) evaluations per pass, each O(n) | swaps + relocation |

@@ -78,7 +78,8 @@ FROM inputs;
 ```
 
 `schedule_best_of` does not run `schedule_exact` and can lose to it, so on
-a small instance run both. `schedule_exact` refuses beyond 14 jobs and `knapsack_best_of`'s DP is
+a small instance run both. (`sequence_best_of` does run `sequence_exact` up to
+15 jobs; above, `sequence_exact` answers `'refused'`.) `schedule_exact` refuses beyond 14 jobs and `knapsack_best_of`'s DP is
 pseudo-polynomial (past its limits it falls back to greedy and labels the
 answer `'heuristic'`), so this
 works on a scaled-down version of your problem.
