@@ -1,0 +1,208 @@
+# name: test/sql/grouped_pairs.test
+# description: grouped _by macros match pair tables by (group, id) when the pair table has the group column
+# group: [anofox_optimize]
+
+require anofox_optimize
+
+# Two paint lines reuse job ids 1..3 with OPPOSITE one-way setups: on line A 1 -> 2 -> 3 is cheap, on line B
+# 3 -> 2 -> 1 is. Each line's optimum (2, by trying all 6 orders in SQL below) needs its own setups.
+statement ok
+CREATE TABLE line_jobs AS SELECT * FROM (VALUES ('A', 1), ('A', 2), ('A', 3), ('B', 1), ('B', 2), ('B', 3)) t(line, job);
+
+statement ok
+CREATE TABLE line_setup AS SELECT * FROM (VALUES
+    ('A', 1, 2, 1.0), ('A', 2, 3, 1.0), ('A', 1, 3, 9.0), ('A', 3, 1, 9.0), ('A', 2, 1, 9.0), ('A', 3, 2, 9.0),
+    ('B', 3, 2, 1.0), ('B', 2, 1, 1.0), ('B', 3, 1, 9.0), ('B', 1, 3, 9.0), ('B', 1, 2, 9.0), ('B', 2, 3, 9.0))
+    t(line, from_id, to_id, value);
+
+# The same setups without a line column: one table shared by every group, the behaviour before pair tables
+# could carry the group.
+statement ok
+CREATE TABLE shared_setup AS SELECT * FROM (VALUES
+    (1, 2, 1.0), (2, 3, 1.0), (1, 3, 9.0), (3, 1, 9.0), (2, 1, 9.0), (3, 2, 9.0)) t(from_id, to_id, value);
+
+# Brute force per line: every order of its three jobs, its setups summed along it.
+statement ok
+CREATE TABLE line_opt AS
+WITH RECURSIVE p(line, last, seen, cost) AS (
+    SELECT line, job, [job], 0.0::DOUBLE FROM line_jobs
+    UNION ALL
+    SELECT p.line, j.job, list_append(p.seen, j.job), p.cost + s.value
+    FROM p JOIN line_jobs j ON j.line = p.line AND NOT list_contains(p.seen, j.job)
+    JOIN line_setup s ON s.line = p.line AND s.from_id = p.last AND s.to_id = j.job)
+SELECT line, min(cost) AS optimum, arg_min(seen, cost) AS best FROM p WHERE len(seen) = 3 GROUP BY line;
+
+query TRT
+SELECT line, optimum, best FROM line_opt ORDER BY line;
+----
+A	2.0	[1, 2, 3]
+B	2.0	[3, 2, 1]
+
+# With a line column in the setup table, each line is sequenced on its own setups: different orders, each
+# the brute-force optimum.
+query TTTR
+SELECT line, model_id, list(item ORDER BY position), max(cumulative_setup)
+FROM opt_sequence_by('line_jobs', 'job', 'line_setup', group_col := 'line', algorithms := ['best_of', 'two_opt'])
+GROUP BY ALL ORDER BY ALL;
+----
+A	best_of	[1, 2, 3]	2.0
+A	two_opt	[1, 2, 3]	2.0
+B	best_of	[3, 2, 1]	2.0
+B	two_opt	[3, 2, 1]	2.0
+
+query I
+SELECT bool_and(o.value = l.optimum)
+FROM opt_sequence_objectives_by('line_jobs', 'job', 'line_setup', group_col := 'line') o JOIN line_opt l USING (line)
+WHERE metric = 'total_setup';
+----
+true
+
+# The column is matched case-insensitively, as DuckDB matches identifiers.
+query TT
+SELECT "LINE", list(item ORDER BY position)
+FROM opt_sequence_by('line_jobs', 'job', 'line_setup', group_col := 'LINE') GROUP BY ALL ORDER BY ALL;
+----
+A	[1, 2, 3]
+B	[3, 2, 1]
+
+# A pair may repeat across groups; within one group it is still an error, naming the group.
+statement error
+SELECT * FROM opt_sequence_by('line_jobs', 'job', '(FROM line_setup UNION ALL SELECT ''B'', 1, 2, 5.0)', group_col := 'line');
+----
+<REGEX>:.*opt_sequence_by: the pair from '1' to '2' appears more than once in setup_data for group 'B'.*
+
+# Without the column, every group shares the table, exactly as before: both lines get 1, 2, 3.
+query TTTT
+SELECT line, model_id, list(item ORDER BY position), list(setup ORDER BY position)
+FROM opt_sequence_by('line_jobs', 'job', 'shared_setup', group_col := 'line', algorithms := ['as_given', 'two_opt', 'best_of'])
+GROUP BY ALL ORDER BY ALL;
+----
+A	as_given	[1, 2, 3]	[0.0, 1.0, 1.0]
+A	best_of	[1, 2, 3]	[0.0, 1.0, 1.0]
+A	two_opt	[1, 2, 3]	[0.0, 1.0, 1.0]
+B	as_given	[1, 2, 3]	[0.0, 1.0, 1.0]
+B	best_of	[1, 2, 3]	[0.0, 1.0, 1.0]
+B	two_opt	[1, 2, 3]	[0.0, 1.0, 1.0]
+
+# Without group_col a line column in the pair table is just another column: ignored, as before.
+query TT
+SELECT model_id, list(item ORDER BY position)
+FROM opt_sequence_by('(SELECT 1 AS job UNION ALL SELECT 2 UNION ALL SELECT 3)', 'job',
+                     '(FROM line_setup WHERE line = ''B'')') GROUP BY ALL;
+----
+best_of	[3, 2, 1]
+
+# Schedules: two machines reuse job ids, their setups (from_id NULL: before the first job) differ per machine.
+statement ok
+CREATE TABLE mjobs AS SELECT * FROM (VALUES ('m1', 1, 2.0, 4.0, 1.0), ('m1', 2, 2.0, 4.0, 1.0),
+                                            ('m2', 1, 2.0, 4.0, 1.0), ('m2', 2, 2.0, 4.0, 1.0)) t(machine, job, p, due, w);
+
+statement ok
+CREATE TABLE msetup AS SELECT * FROM (VALUES ('m1', NULL, 1, 0.0), ('m1', NULL, 2, 5.0), ('m1', 1, 2, 0.0), ('m1', 2, 1, 5.0),
+                                             ('m2', NULL, 1, 5.0), ('m2', NULL, 2, 0.0), ('m2', 1, 2, 5.0), ('m2', 2, 1, 0.0))
+    t(machine, from_id, to_id, value);
+
+query TTR
+SELECT machine, list(task ORDER BY position), max("end")
+FROM opt_schedule_by('mjobs', 'job', 'p', 'due', 'w', setup_data := 'msetup', group_col := 'machine') GROUP BY ALL ORDER BY ALL;
+----
+m1	[1, 2]	4.0
+m2	[2, 1]	4.0
+
+# ── assortment ───────────────────────────────────────────────────────────────
+
+# Two stores, the same three products; customers substitute differently. At north 1 and 2 cannibalize each other
+# (list 1 and 3), at south 1 and 3 do (list 1 and 2).
+statement ok
+CREATE TABLE store_prods AS SELECT * FROM (VALUES ('n', 1, 5.0, 100.0), ('n', 2, 4.0, 90.0), ('n', 3, 3.0, 50.0),
+                                                  ('s', 1, 5.0, 100.0), ('s', 2, 4.0, 90.0), ('s', 3, 3.0, 50.0)) t(store, sku, margin, demand);
+
+statement ok
+CREATE TABLE store_subst AS SELECT * FROM (VALUES
+    ('n', 1, 2, 0.6), ('n', 1, 3, 0.1), ('n', 2, 1, 0.6), ('n', 2, 3, 0.1), ('n', 3, 1, 0.2), ('n', 3, 2, 0.2),
+    ('s', 1, 3, 0.5), ('s', 3, 1, 0.5), ('s', 1, 2, 0.05), ('s', 2, 1, 0.05), ('s', 2, 3, 0.05), ('s', 3, 2, 0.05))
+    t(store, from_id, to_id, value);
+
+statement ok
+CREATE TABLE shared_subst AS SELECT from_id, to_id, value FROM store_subst WHERE store = 'n';
+
+query TT
+SELECT store, list(item ORDER BY item) FILTER (WHERE listed)
+FROM opt_assortment_by('store_prods', 'sku', 'margin', 'demand', 'store_subst', 2, demand_on_delist := 'cannibalize',
+                       group_col := 'store')
+GROUP BY ALL ORDER BY ALL;
+----
+n	[1, 3]
+s	[1, 2]
+
+# Each store's grouped answer is the answer for that store alone, on its own substitution rows.
+query I
+WITH g AS (FROM opt_assortment_objectives_by('store_prods', 'sku', 'margin', 'demand', 'store_subst', 2,
+                                             demand_on_delist := 'cannibalize', group_col := 'store')
+           WHERE metric = 'captured_margin'),
+     n AS (FROM opt_assortment_objectives_by('(SELECT * FROM store_prods WHERE store = ''n'')', 'sku', 'margin', 'demand',
+                                             '(SELECT from_id, to_id, value FROM store_subst WHERE store = ''n'')', 2,
+                                             demand_on_delist := 'cannibalize') WHERE metric = 'captured_margin'),
+     s AS (FROM opt_assortment_objectives_by('(SELECT * FROM store_prods WHERE store = ''s'')', 'sku', 'margin', 'demand',
+                                             '(SELECT from_id, to_id, value FROM store_subst WHERE store = ''s'')', 2,
+                                             demand_on_delist := 'cannibalize') WHERE metric = 'captured_margin')
+SELECT (SELECT value FROM g WHERE store = 'n') = (SELECT value FROM n)
+   AND (SELECT value FROM g WHERE store = 's') = (SELECT value FROM s)
+   AND (SELECT value FROM g WHERE store = 'n') <> (SELECT value FROM g WHERE store = 's');
+----
+true
+
+# Without the column: shared, as before.
+query TTT
+SELECT store, model_id, list(item ORDER BY item) FILTER (WHERE listed)
+FROM opt_assortment_by('store_prods', 'sku', 'margin', 'demand', 'shared_subst', 2, demand_on_delist := 'cannibalize',
+                       group_col := 'store', algorithms := ['best_of', 'top_margin'])
+GROUP BY ALL ORDER BY ALL;
+----
+n	best_of	[1, 3]
+n	top_margin	[1, 2]
+s	best_of	[1, 3]
+s	top_margin	[1, 2]
+
+# ── portfolio ────────────────────────────────────────────────────────────────
+
+statement ok
+CREATE TABLE desk_assets AS SELECT * FROM (VALUES ('eu', 'x', 0.12), ('eu', 'y', 0.10), ('eu', 'z', 0.10),
+                                                  ('us', 'x', 0.12), ('us', 'y', 0.10), ('us', 'z', 0.10)) t(desk, ticker, ret);
+
+# At eu x and y move together; at us x and z do.
+statement ok
+CREATE TABLE desk_cov AS SELECT * FROM (VALUES
+    ('eu', 'x', 'x', 0.04), ('eu', 'y', 'y', 0.04), ('eu', 'z', 'z', 0.04), ('eu', 'x', 'y', 0.036), ('eu', 'x', 'z', -0.01), ('eu', 'y', 'z', -0.01),
+    ('us', 'x', 'x', 0.04), ('us', 'y', 'y', 0.04), ('us', 'z', 'z', 0.04), ('us', 'x', 'z', 0.036), ('us', 'x', 'y', -0.01), ('us', 'y', 'z', -0.01))
+    t(desk, from_id, to_id, value);
+
+statement ok
+CREATE TABLE shared_cov AS SELECT from_id, to_id, value FROM desk_cov WHERE desk = 'eu';
+
+query TT
+SELECT desk, list(item ORDER BY item) FILTER (WHERE weight > 0)
+FROM opt_portfolio_by('desk_assets', 'ticker', 'ret', 'desk_cov', 2, 0.6, group_col := 'desk') GROUP BY ALL ORDER BY ALL;
+----
+eu	[x, z]
+us	[x, y]
+
+query I
+WITH g AS (FROM opt_portfolio_by('desk_assets', 'ticker', 'ret', 'desk_cov', 2, 0.6, group_col := 'desk')),
+     us AS (FROM opt_portfolio_by('(SELECT * FROM desk_assets WHERE desk = ''us'')', 'ticker', 'ret',
+                                  '(SELECT from_id, to_id, value FROM desk_cov WHERE desk = ''us'')', 2, 0.6))
+SELECT (SELECT list(weight ORDER BY item) FROM g WHERE desk = 'us') = (SELECT list(weight ORDER BY item) FROM us);
+----
+true
+
+# Without the column: shared, as before.
+query TTT
+SELECT desk, model_id, list(round(weight, 6) ORDER BY item)
+FROM opt_portfolio_by('desk_assets', 'ticker', 'ret', 'shared_cov', 2, 0.6, group_col := 'desk',
+                      algorithms := ['best_of', 'top_return'])
+GROUP BY ALL ORDER BY ALL;
+----
+eu	best_of	[0.527273, 0.0, 0.472727]
+eu	top_return	[0.5, 0.5, 0.0]
+us	best_of	[0.527273, 0.0, 0.472727]
+us	top_return	[0.5, 0.5, 0.0]
