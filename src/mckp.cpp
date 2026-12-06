@@ -890,7 +890,10 @@ vector<MemberSpec> Members() {
 	     std::string("Solves the LP relaxation (HiGHS), gives each unit its option with the largest LP share, repairs "
 	                 "any budget overrun with the downgrades that lose the least value per unit of overrun, then "
 	                 "spends what budget is left on upgrades to any option that fits, best value per aggregate cost "
-	                 "first (three passes at most). No optimality guarantee unless it meets the LP bound; REFUSED "
+	                 "first (three passes at most). No optimality guarantee unless it meets the LP bound, and it "
+	                 "misses the optimum even on three units of two options under one budget (2 where 3 fits): the "
+	                 "repair judges a downgrade by the overrun it removes, not by the budget it frees, so it can drop "
+	                 "the wrong unit, and the upgrade passes never swap one unit's option back for another's. REFUSED "
 	                 "above 100000 options, or when the LP does not solve. ") +
 	         COMMON,
 	     "mckp_lp_rounding([1, 1, 2, 2], [0.0, 5.0, 0.0, 4.0], [[0.0], [3.0], [0.0], [2.0]], [4.0])"},

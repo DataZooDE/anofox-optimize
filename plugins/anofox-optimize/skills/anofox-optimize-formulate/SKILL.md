@@ -264,7 +264,9 @@ option and value is maximized with each budget's chosen costs, summed in option
 order, within the budget. If a unit may also do nothing, add a `none` option
 with value 0 and cost 0, or the cheapest option is forced. Members:
 `opt_mckp_greedy_incremental` (deliberately weak: the classical LP greedy,
-stops at the first upgrade that does not fit), `opt_mckp_lp_rounding`,
+stops at the first upgrade that does not fit), `opt_mckp_lp_rounding`
+(heuristic: its repair can drop the wrong unit, so it misses the optimum even
+on three units of two options),
 `opt_mckp_exact` (DP for one budget with whole-number costs, otherwise a MIP
 refused above 20000 options; at the time limit the answer is 'feasible' and
 can differ between machines), `opt_mckp_best_of`. `shadow_price` is the LP relaxation's dual per budget, not the

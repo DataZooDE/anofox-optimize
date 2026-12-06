@@ -326,6 +326,38 @@ FROM (SELECT opt_mckp_greedy_incremental([1, 1, 2, 2, 3, 3], [1.0, 2.0, 1.0, 2.0
       UNION ALL SELECT opt_mckp_best_of([1, 1, 2, 2, 3, 3], [1.0, 2.0, 1.0, 2.0, 1.0, 2.0],
                                         [[5.0], [9.0], [5.0], [9.0], [5.0], [9.0]], [12.0]));
 
+-- ============================================================================
+-- SECTION 10: lp_rounding is a heuristic, not exact in disguise
+-- ============================================================================
+-- It reaches the optimum on both instances above, but not everywhere. Three
+-- campaigns, off or on: A costs 6 for 1, B 6 for 2, C 9 for 2; budget 13.
+-- Rounding the LP takes B and C (15 > 13); the repair judges a downgrade by the
+-- overrun it removes (2 either way) rather than the budget it frees, drops B,
+-- and nothing else fits beside C. All 8 plans are enumerated: A + B gives 3.
+
+.print ''
+.print '>>> SECTION 10: Where lp_rounding falls short'
+.print '-----------------------------------------------------------------------------'
+
+CREATE OR REPLACE TABLE three_camps AS
+SELECT (SELECT max(list_sum([[1.0, 2.0, 2.0][k + 1] FOR k IN range(3) IF (p >> k) & 1 = 1]))
+               FILTER (WHERE list_sum([[6.0, 6.0, 9.0][k + 1] FOR k IN range(3) IF (p >> k) & 1 = 1]) <= 13.0)
+        FROM range(0, 8) t(p)) AS optimum,
+       opt_mckp_lp_rounding([1, 1, 2, 2, 3, 3], [0.0, 1.0, 0.0, 2.0, 0.0, 2.0],
+                            [[0.0], [6.0], [0.0], [6.0], [0.0], [9.0]], [13.0]) AS lr,
+       opt_mckp_exact([1, 1, 2, 2, 3, 3], [0.0, 1.0, 0.0, 2.0, 0.0, 2.0],
+                      [[0.0], [6.0], [0.0], [6.0], [0.0], [9.0]], [13.0]) AS ex;
+
+SELECT optimum, lr.total_value AS lp_rounding, ex.total_value AS exact FROM three_camps;
+
+SELECT optimum = 3.0                                              AS enumerated_optimum_is_3,
+       ex.total_value = optimum AND ex.guarantee = 'exact'        AS exact_finds_it,
+       lr.total_value = 2.0 AND lr.guarantee = 'heuristic' AND lr.gap > 0
+                                                                  AS lp_rounding_stops_at_2_and_says_heuristic,
+       list_sum([[0.0, 6.0, 0.0, 6.0, 0.0, 9.0][i] FOR i IN range(1, 7) IF lr.chosen[i]]) <= 13.0
+                                                                  AS lp_rounding_plan_fits
+FROM three_camps;
+
 .print ''
 .print '============================================================================='
 .print 'MCKP EXAMPLES COMPLETE'
