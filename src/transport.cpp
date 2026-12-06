@@ -189,7 +189,7 @@ Plan Heuristic(const Instance &in, vector<double> flow) {
 	Repair(in, flow);
 	p.flow = std::move(flow);
 	p.status = "feasible";
-	p.cert = Certificate::Heuristic(0.0); // no bound: a baseline proves nothing
+	p.cert = Certificate::Heuristic(0.0); // the member certifies it (BaselineCertificate)
 	return p;
 }
 
@@ -215,7 +215,7 @@ vector<bool> CheapestLanes(const Instance &in) {
 //! sinks' demand (never more than a sink's demand per lane); a sink offered
 //! more than its demand scales its lanes down. Blind to cost, priority and the
 //! objective.
-Plan Proportional(const Instance &in, const solver::SolveOptions &) {
+Plan ProportionalPlan(const Instance &in) {
 	const vector<bool> ok = in.single ? CheapestLanes(in) : vector<bool>(in.L(), true);
 	vector<double> reach(in.M(), 0.0);
 	for (idx_t k = 0; k < in.L(); k++) {
@@ -243,7 +243,7 @@ Plan Proportional(const Instance &in, const solver::SolveOptions &) {
 //! Sinks in descending priority (ties: position) each take what they can from
 //! their cheapest lanes first. With single_source: from the one lane that can
 //! deliver most (ties: cheapest, then first).
-Plan PriorityFill(const Instance &in, const solver::SolveOptions &) {
+Plan PriorityFillPlan(const Instance &in) {
 	vector<idx_t> sinks(in.N());
 	std::iota(sinks.begin(), sinks.end(), 0);
 	std::stable_sort(sinks.begin(), sinks.end(),
@@ -568,8 +568,8 @@ Plan Mip(const Instance &in, const solver::SolveOptions &base) {
 }
 
 //! The objective's ranking, as values to MAXIMISE in order.
-vector<double> RankKey(const Instance &in, const Plan &p) {
-	const auto m = Measure(in, p.flow);
+vector<double> RankKey(const Instance &in, const vector<double> &flow) {
+	const auto m = Measure(in, flow);
 	switch (in.objective) {
 	case Objective::MIN_COST:
 		return {m.delivered, -m.cost};
@@ -578,6 +578,10 @@ vector<double> RankKey(const Instance &in, const Plan &p) {
 	default:
 		return {std::isfinite(m.min_fill) ? m.min_fill : 1.0, m.delivered, -m.cost};
 	}
+}
+
+vector<double> RankKey(const Instance &in, const Plan &p) {
+	return RankKey(in, p.flow);
 }
 
 bool Better(const vector<double> &a, const vector<double> &b) {
@@ -593,6 +597,45 @@ bool Better(const vector<double> &a, const vector<double> &b) {
 	return false;
 }
 
+//! A baseline's certificate, from the objective's LP over every lane (quantities continuous, no single-sourcing:
+//! the LP lp solves, or with single_source its relaxation). bound is that LP's value of the headline, NULL when
+//! the LP is refused (above 100000 lanes) or stopped by the time limit, and with single_source under min_cost,
+//! where the relaxation ships more and its cost bounds nothing. 'exact' only when the baseline matches the LP on
+//! EVERY stage of the objective; meeting the bound on the headline alone (gap 0) is not optimality under a
+//! lexicographic objective, so it stays 'heuristic'.
+Certificate BaselineCertificate(const Instance &in, const Plan &p, const solver::SolveOptions &base) {
+	const double own = Headline(in, Measure(in, p.flow));
+	Certificate c = Certificate::Heuristic(own);
+	if (in.single && in.objective == Objective::MIN_COST) {
+		return c;
+	}
+	auto options = base;
+	options.max_columns = LP_MAX_COLUMNS;
+	auto lex = SolveLex(in, vector<bool>(in.L(), true), false, false, options);
+	if (lex.status != solver::SolveStatus::OPTIMAL) {
+		return c;
+	}
+	Repair(in, lex.flow);
+	if (!Better(RankKey(in, lex.flow), RankKey(in, p.flow))) {
+		return Certificate::Exact(own);
+	}
+	c.bound = Headline(in, Measure(in, lex.flow));
+	c.gap = solver::RelativeGap(own, c.bound);
+	return c;
+}
+
+Plan Proportional(const Instance &in, const solver::SolveOptions &options) {
+	auto p = ProportionalPlan(in);
+	p.cert = BaselineCertificate(in, p, options);
+	return p;
+}
+
+Plan PriorityFill(const Instance &in, const solver::SolveOptions &options) {
+	auto p = PriorityFillPlan(in);
+	p.cert = BaselineCertificate(in, p, options);
+	return p;
+}
+
 Plan BestOf(const Instance &in, const solver::SolveOptions &options) {
 	// The exact member first, so that it wins every tie. It does not always win
 	// outright: mip ships whole units, so on quantities below one unit a
@@ -602,8 +645,9 @@ Plan BestOf(const Instance &in, const solver::SolveOptions &options) {
 	if (!exact.refused && !exact.infeasible) {
 		candidates.push_back(std::move(exact));
 	}
-	candidates.push_back(Proportional(in, options));
-	candidates.push_back(PriorityFill(in, options));
+	const idx_t first_baseline = candidates.size();
+	candidates.push_back(ProportionalPlan(in));
+	candidates.push_back(PriorityFillPlan(in));
 	idx_t best = 0;
 	auto best_key = RankKey(in, candidates[0]);
 	for (idx_t c = 1; c < candidates.size(); c++) {
@@ -612,6 +656,10 @@ Plan BestOf(const Instance &in, const solver::SolveOptions &options) {
 			best = c;
 			best_key = std::move(key);
 		}
+	}
+	if (best >= first_baseline) {
+		// A baseline won (the solver member was refused, stopped, or held back by whole units): certify it.
+		candidates[best].cert = BaselineCertificate(in, candidates[best], options);
 	}
 	return std::move(candidates[best]);
 }
@@ -975,20 +1023,28 @@ void RegisterTransportFunctions(ExtensionLoader &loader) {
 	    "for min_cost, on the priority-weighted delivery for max_priority_fill, on min_fill for fair_share). A "
 	    "source ships at most its supply and a sink receives at most its demand, each summed in lane order in "
 	    "doubles. The lp/mip solves are deterministic unless anofox_optimize_time_limit is hit.";
+	const string baseline_bound =
+	    "guarantee 'heuristic'; bound from the objective's LP (the one lp solves, so one LP per stage is solved for "
+	    "the certificate; with single_source its relaxation without the one-source rule), NULL above 100000 lanes, "
+	    "when the LP is stopped by the time limit, and for min_cost with single_source (the relaxation ships more, "
+	    "so its cost bounds nothing). The bound is on the objective's headline only: under min_cost it is the least "
+	    "cost of shipping the most units, so a baseline that ships less can cost less than it; under fair_share "
+	    "pro-rata can meet the min_fill bound (gap 0) and still pay more freight. guarantee is 'exact' only when "
+	    "the plan matches the LP on every stage of the objective.";
 	AddTransportFamily(loader, "proportional", Proportional,
 	                   "Pro-rata, the spreadsheet rule and a deliberately weak baseline: each source splits its supply "
 	                   "over its lanes in proportion to the sinks' demand (never more than a sink's demand), and a "
 	                   "sink offered more than its demand scales its lanes down. Blind to lane_cost, priority and the "
 	                   "objective: on a complete lane set every sink gets the same fill rate, but freight is paid on "
 	                   "every long haul. With single_source each sink is served only over its cheapest lane. "
-	                   "guarantee 'heuristic', no bound, no shadow_price." +
+	                   "No shadow_price. " + baseline_bound +
 	                       shape);
 	AddTransportFamily(loader, "priority_fill", PriorityFill,
 	                   "Deliberately weak greedy: sinks in descending priority (ties by position) each take what "
 	                   "they can, cheapest lane first. Blind to the objective: it starves the lowest-priority sinks, "
 	                   "so fair_share scores poorly, and it never leaves a cheap lane to a later sink that needs it "
-	                   "more. With single_source each sink takes from the one lane that can deliver most. guarantee "
-	                   "'heuristic', no bound, no shadow_price (it solves no LP)." +
+	                   "more. With single_source each sink takes from the one lane that can deliver most. No "
+	                   "shadow_price. " + baseline_bound +
 	                       shape);
 	AddTransportFamily(loader, "lp", Lp,
 	                   "Exact linear program (HiGHS): one LP per stage of the objective, each holding the earlier "

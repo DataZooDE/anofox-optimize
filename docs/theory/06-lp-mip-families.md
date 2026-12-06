@@ -101,7 +101,10 @@ Every result of every family, these and the combinatorial ones, ends with
   bound.
 - `gap = |objective - bound| / max(|objective|, 1)`.
 - A heuristic answer that meets its bound is optimal, and is labelled
-  `'exact'`.
+  `'exact'`. Under a lexicographic objective (`transport_*`) the bound is on
+  the headline only, so a baseline is `'exact'` only when it matches the LP on
+  every stage: pro-rata can meet the `fair_share` bound (gap 0) and still pay
+  more freight, and stays `'heuristic'`.
 
 | `guarantee` | claim |
 |---|---|
