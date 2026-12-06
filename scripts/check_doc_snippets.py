@@ -189,7 +189,9 @@ def false_checks(stdout):
     Such a row is a check (`... AS within_capacity`), and a check that returns false must
     fail the block: a feasibility example that runs but reports false is a broken example,
     and passing it is how three broken checks once shipped. Rows that mix booleans with
-    other values (`listed`, `selected` next to an item) are decisions, not checks."""
+    other values (`listed`, `selected` next to an item) are decisions, not checks.
+    A NULL in a check row fails too: `bool_and(...)` over zero rows is NULL, and a
+    check that silently tested nothing must not pass."""
     failed = []
     for line in stdout.splitlines():
         line = line.strip()
@@ -199,8 +201,8 @@ def false_checks(stdout):
             row = json.loads(line)
         except ValueError:
             continue
-        if row and all(isinstance(v, bool) for v in row.values()):
-            failed += [k for k, v in row.items() if v is False]
+        if _is_check(row):
+            failed += [k if v is False else f"{k} (NULL)" for k, v in row.items() if v is not True]
     return failed
 
 
@@ -209,7 +211,13 @@ def _all_bool(line):
         row = json.loads(line)
     except ValueError:
         return False
-    return bool(row) and all(isinstance(v, bool) for v in row.values())
+    return _is_check(row)
+
+
+def _is_check(row):
+    """A row of booleans (NULL allowed, and failing) with at least one boolean."""
+    return (isinstance(row, dict) and bool(row) and all(v is None or isinstance(v, bool) for v in row.values())
+            and any(isinstance(v, bool) for v in row.values()))
 
 
 def first_error_line(stderr, stdout):
