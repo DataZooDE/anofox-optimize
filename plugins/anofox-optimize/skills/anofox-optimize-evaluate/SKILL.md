@@ -335,7 +335,10 @@ GROUP BY ALL ORDER BY p.period;
 ```
 
 `capacity_dual` is the saving per extra unit of capacity in the LP with the
-setups fixed at the plan, not a property of the integer problem. The
+setups fixed at the plan, not a property of the integer problem. It is NULL on
+every period of a resource an item with a `lot_multiple` uses: that LP fixes the
+lot counts too, so the item cannot move and there is no marginal value to read
+(not "the capacity is free"). The
 heuristics' `bound` is the LP relaxation, weak for setups: a large gap there
 says little. `status = 'not_found'` from a heuristic does not prove there is no
 plan; `'infeasible'` does (guarantee `'exact'`).
