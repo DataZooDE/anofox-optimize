@@ -80,7 +80,9 @@ FROM inputs;
 `schedule_best_of` does not use `schedule_exact`'s order and can lose to it, so on
 a small instance run both. With at most 10 jobs every scheduling member's `bound`
 is the optimum itself (it runs the exact dynamic program only to certify), so
-its `gap` already says how far it is; above 10 jobs the bound is a weak relaxation. `schedule_exact` refuses beyond 14 jobs and `knapsack_best_of`'s DP is
+its `gap` already says how far it is; above 10 jobs the bound is a weak relaxation.
+(`sequence_best_of` does run `sequence_exact` up to 15 jobs; above, `sequence_exact`
+answers `'refused'`.) `schedule_exact` refuses beyond 14 jobs and `knapsack_best_of`'s DP is
 pseudo-polynomial (past its limits it falls back to greedy and labels the
 answer `'heuristic'`), so this
 works on a scaled-down version of your problem.

@@ -40,7 +40,7 @@ and nothing else.
 | `pack_*` | fit items into fewest containers | `opt_pack_best_of` |
 | `knapsack_*` | pick a subset under one capacity | `opt_knapsack_best_of` |
 | `wave_*` | group orders into capacity-limited waves | `opt_wave_best_of` |
-| `sequence_*` | order jobs to cut changeover cost | `opt_sequence_two_opt` |
+| `sequence_*` | order jobs to cut changeover cost (proven up to 15 jobs) | `opt_sequence_best_of` |
 | `schedule_*` | order jobs against due dates with setups | `opt_schedule_best_of` |
 | `assortment_*` | choose what to stock when products interact | `opt_assortment_best_of` |
 | `portfolio_*` | choose assets and weights under a holding limit | `opt_portfolio_best_of` |
@@ -58,7 +58,8 @@ Every index a function returns (a bin, a wave, a position in an order) is a
 1-based BIGINT, as in SQL: `items[result.order[k]]` is the *k*-th item.
 
 `opt_*_best_of` runs every algorithm in its family and returns the winner
-(scheduling's leaves out the exponential `schedule_exact`).
+(scheduling's leaves out the exponential `schedule_exact`; sequencing's runs
+`sequence_exact` up to 15 jobs and its heuristics above).
 Start there.
 
 ## A real example

@@ -41,7 +41,13 @@ Two ways to run a family:
    the family raises. Each algorithm becomes a `model_id` in the output.
 3. **`group_col := 'site'` splits the rows into independent instances** (one
    packing per warehouse, one machine per group in a schedule). Without it the
-   whole table is one instance.
+   whole table is one instance. A pairs table (`setup_data`,
+   `substitution_data`, `covariance_data`) that has a column with the **same
+   name** as `group_col` is matched by (group, id): each pair applies only to
+   its row's group, so lines that reuse job ids 1..n can have their own
+   setups. Without that column one pairs table is **shared** by every group
+   (a pair applies wherever both ids occur), and a pair repeated in it is an
+   error. Check which one you have before you trust a per-group answer.
 4. **Ids must be unique per group** for `schedule_by`, `sequence_by`,
    `knapsack_by`, `assortment_by`, `portfolio_by`;
    pack and wave allow repeats, but then a result row cannot be joined back
@@ -301,7 +307,7 @@ Every scalar result also ends with `guarantee, bound, gap`.
 | pack | `first_fit_decreasing`, `best_fit_decreasing`, `worst_fit_decreasing`, `next_fit`, `bin_completion`, `local_search`, `best_of` | `bins_used, assignment` |
 | wave | `as_given`, `priority_first`, `priority_density`, `fewest_waves`, `best_of` | `wave, avg_weighted_wave` |
 | knapsack | `greedy_ratio`, `greedy_value`, `best_of`, `exact` (alias of `best_of`) | `selected, total_value, total_weight` |
-| sequence | `as_given`, `nearest_neighbour`, `two_opt`, `best_of` | `"order", total_setup` |
+| sequence | `as_given`, `nearest_neighbour`, `two_opt`, `exact` (≤ 15 jobs, else `'refused'`), `best_of` (runs `exact` up to 15 jobs) | `"order", total_setup` |
 | schedule | `edd`, `wspt`, `atcs`, `local_search`, `exact`, `best_of` | `"order", total_weighted_tardiness, makespan` |
 | assortment (fifth argument `demand_on_delist`) | `top_margin`, `greedy_marginal`, `local_search`, `best_of` | `listed, captured_margin, demand_on_delist` |
 | portfolio | `top_return`, `top_return_optimized`, `greedy_sharpe`, `best_of` | `weights, expected_return, volatility, sharpe` |
@@ -312,7 +318,7 @@ Full names, for lookup: `opt_pack_first_fit_decreasing`, `opt_pack_best_fit_decr
 `opt_wave_priority_density`, `opt_wave_fewest_waves`, `opt_wave_best_of`;
 `opt_knapsack_greedy_ratio`, `opt_knapsack_greedy_value`, `opt_knapsack_best_of`,
 `opt_knapsack_exact`; `opt_sequence_as_given`, `opt_sequence_nearest_neighbour`,
-`opt_sequence_two_opt`, `opt_sequence_best_of`; `opt_schedule_edd`, `opt_schedule_wspt`,
+`opt_sequence_two_opt`, `opt_sequence_exact`, `opt_sequence_best_of`; `opt_schedule_edd`, `opt_schedule_wspt`,
 `opt_schedule_atcs`, `opt_schedule_local_search`, `opt_schedule_exact`, `opt_schedule_best_of`;
 `opt_assortment_top_margin`, `opt_assortment_greedy_marginal`, `opt_assortment_local_search`,
 `opt_assortment_best_of`; `opt_portfolio_top_return`,

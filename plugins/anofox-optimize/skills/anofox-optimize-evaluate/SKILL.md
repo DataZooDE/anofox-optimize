@@ -8,8 +8,8 @@ description: >
   (exact / feasible / heuristic / refused), feasibility checks (every item
   placed once, no bin over capacity in item order, permutations, holding and
   position limits), bounds computed in plain SQL, the exact members as ground
-  truth (`opt_schedule_exact` up to 14 jobs, `opt_knapsack_best_of` where its
-  DP runs) and the deliberately weak baselines (`opt_pack_next_fit`,
+  truth (`opt_schedule_exact` up to 14 jobs, `opt_sequence_exact` up to 15,
+  `opt_knapsack_best_of` where its DP runs) and the deliberately weak baselines (`opt_pack_next_fit`,
   `opt_schedule_edd`, `opt_sequence_as_given`, …). Use when asked whether an
   optimization result is feasible or any good, which algorithm did best on the
   user's data, how far a heuristic is from optimal, what optimizing saves over
@@ -33,8 +33,12 @@ compare against the weak member.
 1. **Read the certificate first.** Every result ends with `guarantee`
    (`'exact'` or `'heuristic'`), `bound` and `gap`; long forms carry them
    before `row_order`, summaries as the metrics `bound`, `gap` and
-   `proven_optimal`. Only two members are built to prove optimality, within
-   limits: `schedule_exact` refuses above 14 jobs (exponential);
+   `proven_optimal`. Of the combinatorial families, these members are built to
+   prove optimality, within limits: `schedule_exact` refuses above 14 jobs
+   (exponential); `sequence_exact` returns `'refused'` above 15 jobs, and
+   `sequence_best_of` runs it up to 15 (above, its answer is `'heuristic'`, and
+   on one-way setups the heuristics were 1.34x to 2.2x the optimum in 13 of 36
+   asymmetric variants);
    `knapsack_best_of` (and its alias `knapsack_exact`) is `'exact'` only where
    its dynamic program ran on exact units: up to 50 million cells and
    `anofox_optimize_knapsack_max_memory` (default 512MB, 64MB in
@@ -265,6 +269,13 @@ SELECT opt_schedule_local_search(p, d, w, s, n).total_weighted_tardiness AS heur
 FROM jobs_input;
 ```
 
+```sql
+-- sequencing: the same check (<= 15 jobs); one-way setups are where two_opt falls short
+SELECT opt_sequence_two_opt(m, 3).total_setup AS heuristic,
+       opt_sequence_exact(m, 3).total_setup   AS optimal
+FROM (SELECT [0.0, 1.0, 9.0,  9.0, 0.0, 1.0,  1.0, 9.0, 0.0] AS m);
+```
+
 A heuristic that is near-optimal on small instances is not guaranteed to be on
 large ones, but one that is far off on small ones will not improve with size.
 For knapsack, keep the instance inside the DP limits (integers, or units scaled
@@ -423,7 +434,7 @@ FROM fixture;
 | Interactive, large input | a single greedy member |
 | Interactive, moderate input | `best_of` |
 | Batch, moderate input | `best_of`, then the exact member on a scaled-down instance to measure the gap |
-| A guarantee is required | `schedule_exact` (≤ 14 jobs) or `knapsack_best_of` within its DP limits (gotcha 1); beyond them, a MIP solver |
+| A guarantee is required | `schedule_exact` (≤ 14 jobs), `sequence_exact` / `sequence_best_of` (≤ 15 jobs) or `knapsack_best_of` within its DP limits (gotcha 1); beyond them, a MIP solver |
 
 The quadratic families (`assortment_*`, `portfolio_*`) are comfortable in the
 hundreds of items, not the millions.

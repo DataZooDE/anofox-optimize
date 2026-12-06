@@ -110,12 +110,17 @@ Each group is solved independently, and DuckDB parallelises the groups.
 The `_by` long forms take `group_col :=` and do the same, with two rules to
 know:
 
-- **Pair tables are matched by id, across every group.** A setup,
-  substitution or covariance table has no group column: the row
-  `(from_id 1, to_id 2)` applies to item 1 and item 2 in *every* group that
-  contains them. If the lines of a plant reuse ids 1..n with different setup
-  times, give the items ids that are unique across groups, or call the
-  macro once per group.
+- **A pair table is per group if it has the group column, shared if not.**
+  A setup, substitution or covariance table (`setup_data`,
+  `substitution_data`, `covariance_data`) that has a column with the same
+  name as `group_col` (matched case-insensitively) is matched by
+  **(group, id)**: the row `('A', 1, 2, 1.0)` applies to items 1 and 2 on
+  line A only, so lines that reuse ids 1..n can each have their own setups.
+  A pair may then repeat across groups but not within one. A pair table
+  **without** that column is shared: the row `(1, 2, 1.0)` applies to items
+  1 and 2 in *every* group that contains them, and a repeated pair is an
+  error. Without `group_col` a column of that name is just another column
+  and is ignored.
 - **Scalar parameters apply to every group.** A capacity, shelf size,
   `max_holdings` or `weight_cap` is one value for all groups; a different
   limit per group needs one call per group.
@@ -123,12 +128,21 @@ know:
 ```sql
 CREATE TABLE line_jobs AS
     SELECT * FROM (VALUES ('A', 1), ('A', 2), ('A', 3), ('B', 1), ('B', 2), ('B', 3)) t(line, job);
+-- one-way setups: on line A 1 -> 2 -> 3 is cheap, on line B 3 -> 2 -> 1 is
 CREATE TABLE line_setup AS
-    SELECT * FROM (VALUES (1, 2, 1.0), (2, 3, 1.0), (1, 3, 9.0),
-                          (3, 1, 9.0), (2, 1, 9.0), (3, 2, 9.0)) t(from_id, to_id, value);
--- one setup table, two lines: both lines get the order 1, 2, 3
+    SELECT * FROM (VALUES ('A', 1, 2, 1.0), ('A', 2, 3, 1.0), ('A', 1, 3, 9.0),
+                          ('A', 3, 1, 9.0), ('A', 2, 1, 9.0), ('A', 3, 2, 9.0),
+                          ('B', 3, 2, 1.0), ('B', 2, 1, 1.0), ('B', 3, 1, 9.0),
+                          ('B', 1, 3, 9.0), ('B', 1, 2, 9.0), ('B', 2, 3, 9.0)) t(line, from_id, to_id, value);
+-- the setup table has a line column: each line gets its own order, A 1, 2, 3 and B 3, 2, 1
 SELECT line, list(item ORDER BY position) AS job_order
 FROM opt_sequence_by('line_jobs', 'job', 'line_setup', group_col := 'line')
+GROUP BY line ORDER BY line;
+
+-- the same setups without the line column (line A's here) are shared: both lines get 1, 2, 3
+SELECT line, list(item ORDER BY position) AS job_order
+FROM opt_sequence_by('line_jobs', 'job', '(SELECT from_id, to_id, value FROM line_setup WHERE line = ''A'')',
+                     group_col := 'line')
 GROUP BY line ORDER BY line;
 ```
 

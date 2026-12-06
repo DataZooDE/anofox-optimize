@@ -35,12 +35,15 @@ bottleneck. One exception: scheduling's `best_of` does not use
 `schedule_exact`'s order (which is exponential to find) and can lose to it, so
 with at most 14 jobs ask for `schedule_exact` as well. With at most 10 jobs its
 `bound` already is the optimum, so a `gap` above 0 shows the loss.
+Sequencing's `best_of` does the opposite: up to 15 jobs it runs
+`sequence_exact` and is proven; above 15 it returns the best heuristic, which
+on one-way setups can be twice the optimum.
 
 Reach for a specific member when you need something `best_of` cannot express:
 
 | You need | Use |
 |---|---|
-| The proven optimum, small instance | `knapsack_best_of` (within its DP limits), `schedule_exact` |
+| The proven optimum, small instance | `knapsack_best_of` (within its DP limits), `schedule_exact`, `sequence_exact` (or `sequence_best_of`, ≤ 15 jobs) |
 | A deliberately weak baseline to beat | `pack_next_fit`, `portfolio_top_return`, `assortment_top_margin` |
 | Speed on very large inputs | the greedy members (`*_greedy_*`, `*_first_fit_*`) |
 | To reproduce an incumbent policy | `sequence_as_given`, `wave_as_given` |
@@ -222,7 +225,8 @@ SELECT opt_pack_vector_best_of([[6.0, 1.0], [1.0, 6.0], [5.0, 5.0]], [7.0, 7.0])
 |---|---|---|
 | `pack_*`, `wave_*`, `knapsack_greedy_*` | large | linear or n log n |
 | `knapsack_best_of` (alias `knapsack_exact`) | moderate | pseudo-polynomial in capacity; past its limits, greedy |
-| `sequence_*`, `assortment_*`, `portfolio_*` | moderate | quadratic per improving pass |
+| `sequence_*` heuristics, `assortment_*`, `portfolio_*` | moderate | quadratic per improving pass |
+| `sequence_exact` (and `sequence_best_of`'s proof) | **≤ 15 jobs** | exponential; above, `guarantee = 'refused'` (best_of falls back to its heuristics) |
 | `schedule_exact` | **≤ 14 jobs** | exponential; refuses beyond, naming the fallback |
 
 Functions that would blow up refuse with an error naming the alternative,
