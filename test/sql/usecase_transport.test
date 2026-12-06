@@ -211,6 +211,62 @@ SELECT abs(list_sum([pr[j] * (d[j] - r.unmet[j]) FOR j IN range(1, 7)]) - v) < 1
 ----
 true
 
+# ── the baselines' bound: the objective's LP ─────────────────────────────────
+# A baseline solves the objective's LP for its certificate. On min_cost the bound
+# is the MODI-certified optimum above, 4222, and pro-rata's gap is its distance.
+query TTTT
+SELECT r.guarantee, r.bound, abs(r.gap - (r.total_cost - 4222.0) / r.total_cost) < 1e-12, r.gap > 0.5
+FROM (SELECT opt_transport_proportional(s, d, pr, ls, lk, lc, 'min_cost', false) AS r FROM inst);
+----
+heuristic	4222.0	true	true
+
+query TTT
+SELECT r.guarantee, r.bound, r.gap > 0
+FROM (SELECT opt_transport_priority_fill(s, d, pr, ls, lk, lc, 'min_cost', false) AS r FROM inst);
+----
+heuristic	4222.0	true
+
+# max_priority_fill: the bound is the priority-weighted optimum proven above in SQL.
+query TT
+WITH ord AS (SELECT j, demand, priority,
+                    coalesce(sum(demand) OVER (ORDER BY priority DESC, j ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS before
+             FROM customers),
+     best AS (SELECT sum(priority * greatest(0, least(demand, 588.0 - before))) AS v FROM ord),
+     got AS (SELECT opt_transport_proportional(s, d, pr, ls, lk, lc, 'max_priority_fill', false) AS r FROM inst)
+SELECT r.guarantee, abs(r.bound - v) < 1e-6 AND r.gap > 0 FROM got, best;
+----
+heuristic	true
+
+# fair_share: pro-rata MEETS the bound on min_fill (588 / 735, gap 0) but pays
+# 9,807.09 of freight where lp's fair plan pays 5,075.60, so it is not optimal
+# under the lexicographic objective: guarantee stays 'heuristic'.
+query TTT
+SELECT r.guarantee, abs(r.bound - 588.0 / 735.0) < 1e-9, r.gap
+FROM (SELECT opt_transport_proportional(s, d, pr, ls, lk, lc, 'fair_share', false) AS r FROM inst);
+----
+heuristic	true	0.0
+
+# With single_source the LP drops the one-source rule: still an upper bound for
+# fair_share and max_priority_fill, but no bound on the cost of min_cost.
+query TT
+SELECT r.bound IS NULL AND r.gap IS NULL, r.guarantee
+FROM (SELECT opt_transport_proportional(s, d, pr, ls, lk, lc, 'min_cost', true) AS r FROM inst);
+----
+true	heuristic
+
+query T
+SELECT r.bound >= r.min_fill AND r.bound <= 588.0 / 735.0 + 1e-9
+FROM (SELECT opt_transport_priority_fill(s, d, pr, ls, lk, lc, 'fair_share', true) AS r FROM inst);
+----
+true
+
+# A baseline that matches lp on every stage IS optimal: one lane, everything ships.
+query TTT
+SELECT r.guarantee, r.bound, r.gap
+FROM (SELECT opt_transport_proportional([10.0], [5.0], [1.0], [1], [1], [2.0], 'min_cost', false) AS r);
+----
+exact	10.0	0.0
+
 # ── single_source: every customer from one plant, all 3^6 = 729 enumerated ───
 
 # For a fixed assignment, a plant delivers min(supply, assigned demand) and
