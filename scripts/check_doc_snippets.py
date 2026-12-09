@@ -189,7 +189,10 @@ def false_checks(stdout):
     Such a row is a check (`... AS within_capacity`), and a check that returns false must
     fail the block: a feasibility example that runs but reports false is a broken example,
     and passing it is how three broken checks once shipped. Rows that mix booleans with
-    other values (`listed`, `selected` next to an item) are decisions, not checks.
+    other values (`listed`, `selected` next to an item) are decisions, not checks, but
+    only when the column is a known decision (DECISION_COLUMNS): any other boolean in a
+    mixed row is a check too. Without that rule `every_job_once` or `cart_fits` next to a
+    model_id could never fail, and seven such README checks passed whatever they said.
     A NULL in a check row fails too: `bool_and(...)` over zero rows is NULL, and a
     check that silently tested nothing must not pass."""
     failed = []
@@ -203,7 +206,16 @@ def false_checks(stdout):
             continue
         if _is_check(row):
             failed += [k if v is False else f"{k} (NULL)" for k, v in row.items() if v is not True]
+        elif isinstance(row, dict):
+            failed += [k for k, v in row.items() if v is False and k.lower() not in DECISION_COLUMNS]
     return failed
+
+
+# Boolean columns that are a DECISION (a plan's answer per row), so false is a valid value. A boolean column
+# not listed here, in a row with other values, is a check and fails the block when false.
+DECISION_COLUMNS = {
+    "listed", "selected", "setup", "take_it", "chosen", "keep", "is_late", "late", "pick", "picked",
+}
 
 
 def _all_bool(line):

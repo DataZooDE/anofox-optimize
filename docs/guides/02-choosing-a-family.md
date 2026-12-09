@@ -229,5 +229,6 @@ SELECT opt_pack_vector_best_of([[6.0, 1.0], [1.0, 6.0], [5.0, 5.0]], [7.0, 7.0])
 | `sequence_exact` (and `sequence_best_of`'s proof) | **≤ 15 jobs** | exponential; above, `guarantee = 'refused'` (best_of falls back to its heuristics) |
 | `schedule_exact` | **≤ 14 jobs** | exponential; refuses beyond, naming the fallback |
 
-Functions that would blow up refuse with an error naming the alternative,
-rather than running until you kill the query.
+Functions that would blow up refuse (`guarantee = 'refused'`, every other
+field NULL, or an error naming the alternative) rather than running until you
+kill the query.

@@ -172,12 +172,21 @@ std::string Prefix(const std::string &fn, const Rows &r) {
 	       (start ? "LEFT JOIN _ix f ON f._g IS NOT DISTINCT FROM t._g AND _st._f = f._key "
 	              "WHERE _st._f IS NULL OR f._i IS NOT NULL), "
 	              : "JOIN _ix f ON f._g IS NOT DISTINCT FROM t._g AND _st._f = f._key), ");
+	// Matched by (group, id), a pair labelled with a group that is not in the data (a typo, another case) would
+	// drop out like a pair of another group, and its group would be solved with every pair 0: an 'exact' 0 for
+	// the wrong instance. That is an error naming the label and the groups that exist.
+	sql += std::string("_ck AS (SELECT CASE WHEN count(*) > 0 THEN error('") + fn + ": " + p +
+	       " has pairs for group ''' || coalesce(min(_st._gp::VARCHAR), 'NULL') || ''', which is not a group of the "
+	       "data (groups: ' || (SELECT string_agg(DISTINCT coalesce(_g::VARCHAR, 'NULL'), ', ') FROM _s) || '). "
+	       "Fix: label each pair with a group value that appears in the data, matched exactly.') ELSE true END "
+	       "AS _ok FROM _st CROSS JOIN _hg WHERE _hg._h AND NOT EXISTS (SELECT 1 FROM _s WHERE _s._g IS NOT "
+	       "DISTINCT FROM _st._gp)), ";
 	const std::string lo = start ? "0" : "1";
 	sql += "_mx AS (SELECT c._g, list(coalesce(x._v, 0) ORDER BY c._fi, c._ti) AS _m "
 	       "FROM (SELECT _g, a._fi, b._ti FROM _s, range(" +
 	       lo + ", _n + 1) a(_fi), range(" + lo +
-	       ", _n + 1) b(_ti)) c LEFT JOIN _sx x ON x._g IS NOT DISTINCT FROM c._g AND x._fi = c._fi AND x._ti = c._ti "
-	       "GROUP BY c._g), _sol AS (";
+	       ", _n + 1) b(_ti)) c CROSS JOIN _ck LEFT JOIN _sx x ON x._g IS NOT DISTINCT FROM c._g AND x._fi = c._fi "
+	       "AND x._ti = c._ti WHERE _ck._ok GROUP BY c._g), _sol AS (";
 	return sql;
 }
 

@@ -10,9 +10,9 @@ and checks every claim against an optimum, a bound or an infeasibility proven in
 | `guarantee` | Meaning | `bound`, `gap` |
 |-------------|---------|----------------|
 | `exact` | Proven optimal: the objective equals the bound. Also used for a **proven infeasible** result (`status = 'infeasible'`, no plan, `violated` names the constraint group) | `bound` = the objective, `gap = 0`; both NULL for an infeasible result |
-| `feasible` | A MIP stopped early, at `anofox_optimize_time_limit` or within `anofox_optimize_mip_gap`: a valid plan with the solver's proven bound. A time-limit answer can differ between machines | the solver's bound and gap |
+| `feasible` | A valid solver plan without an optimality proof: the solver stopped at its time limit or `anofox_optimize_mip_gap`, the plan was repaired after the solver (`mckp_exact`), or the plan does not meet the solver's own bound (`lotsize_exact` at extreme demand ratios); a time-limit answer can differ between machines | the solver's bound and gap, when it has one (`transport_*` has none) |
 | `heuristic` | A valid plan, nothing proven | still a valid bound: a **lower** bound for minimizations (packing's L1 bound), an **upper** bound for maximizations (knapsack's Dantzig / LP bound); for some families no bound at all (NULL) |
-| `refused` | The input is outside the member's documented limits (e.g. `opt_pack_vector_exact` above 40 items, `opt_knapsack_md_exact` above 100) | every plan field NULL; use `best_of` |
+| `refused` | The input is outside the member's documented limits: too large (e.g. `opt_pack_vector_exact` above 40 items, `opt_knapsack_md_exact` above 100, `opt_schedule_exact` above 14 jobs) or a feature it does not support (`opt_transport_lp` with `single_source`) | every plan field NULL; use `best_of` |
 
 The `_objectives_by` macros report the same claim as rows: `bound`, `gap` and `proven_optimal`
 (1.0 when the guarantee is `exact`, else 0.0).
@@ -29,7 +29,7 @@ The `_objectives_by` macros report the same claim as rows: `bound`, `gap` and `p
 
 | File | Description | Data Source |
 |------|-------------|-------------|
-| [`synthetic_certificates_examples.sql`](synthetic_certificates_examples.sql) | The settings; pallets (minimization, L1 lower bound, optimum 20 by construction); crates (maximization, optimum by enumeration); a 3000-parcel courier knapsack that is `exact` under the default memory budget and `heuristic` under `'1MB'`; `feasible` from a 50% `mip_gap` on a truck with an enumerated optimum; `refused` above the limits; `infeasible` MCKP and lot-sizing results naming `budget[1]` and `capacity[oven,p3]`; 50 checks | Synthetic, deterministic |
+| [`synthetic_certificates_examples.sql`](synthetic_certificates_examples.sql) | The settings; pallets (minimization, L1 lower bound, optimum 20 by construction); crates (maximization, optimum by enumeration); a 3000-parcel courier knapsack that is `exact` under the default memory budget and `heuristic` under `'1MB'`; `feasible` from a 50% `mip_gap` on a truck with an enumerated optimum; `refused` above the limits; `infeasible` MCKP and lot-sizing results naming `budget[1]` and `capacity[oven,p3]`; 53 checks | Synthetic, deterministic |
 
 Two things the script makes visible. Under the default budget the courier knapsack reaches 10599, which
 equals the floor of the Dantzig bound recomputed in SQL (so it is optimal, proven without the extension);

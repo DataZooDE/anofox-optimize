@@ -102,20 +102,6 @@ void Evaluate(const Instance &in, Plan &p) {
 	}
 }
 
-//! The budget most over, relative to its size (named by a heuristic's failure).
-idx_t WorstBudget(const Instance &in, const Plan &p) {
-	idx_t worst = 0;
-	double most = NEG_INF;
-	for (idx_t k = 0; k < in.m; k++) {
-		const double over = (p.totals[k] - in.budget[k]) / in.scale[k];
-		if (over > most) {
-			most = over;
-			worst = k;
-		}
-	}
-	return worst;
-}
-
 double Excess(const Instance &in, const vector<double> &totals) {
 	double e = 0;
 	for (idx_t k = 0; k < in.m; k++) {
@@ -368,11 +354,12 @@ Outcome ProvenInfeasible(const std::string &violated) {
 }
 
 //! A heuristic that found no plan that fits, without a proof that none exists.
-Outcome HeuristicFailure(Call &call, const Plan &attempt) {
+Outcome HeuristicFailure(Call &call, const Plan &) {
 	Outcome o;
 	o.kind = Outcome::Kind::INFEASIBLE;
 	o.status = "infeasible";
-	o.violated = BudgetName(WorstBudget(call.in, attempt));
+	// No budget is named: the one this attempt overran need not be binding (lp_rounding can solve the same
+	// instance exactly), and a planner would raise a budget that is not the problem.
 	o.cert.guarantee = Guarantee::HEURISTIC;
 	o.cert.bound = call.LpBound();
 	o.cert.gap = NAN;
@@ -382,7 +369,7 @@ Outcome HeuristicFailure(Call &call, const Plan &attempt) {
 //! An LP bound within the solver's tolerance of a plan's value (or, by
 //! rounding, below it) IS that value: the plan proves the bound cannot be lower.
 double Snap(double bound, double value) {
-	if (std::isfinite(bound) && bound <= value + 1e-9 * std::max(1.0, std::fabs(value))) {
+	if (std::isfinite(bound) && (bound <= value || solver::Agrees(value, bound))) {
 		return value;
 	}
 	return bound;
@@ -820,7 +807,8 @@ Value ToValue(const LogicalType &type, Call &call, const Outcome &o) {
 	const auto cert = Value(GuaranteeName(o.cert.guarantee));
 	if (o.kind == Outcome::Kind::INFEASIBLE) {
 		return Value::STRUCT(type, {null_bools, Value(LogicalType::DOUBLE), null_doubles, null_doubles, Value(o.status),
-		                            Value(o.violated), cert, DoubleOrNull(o.cert.bound), DoubleOrNull(o.cert.gap)});
+		                            o.violated.empty() ? Value(LogicalType::VARCHAR) : Value(o.violated), cert,
+		                            DoubleOrNull(o.cert.bound), DoubleOrNull(o.cert.gap)});
 	}
 	vector<Value> chosen(call.in.n, Value::BOOLEAN(false));
 	for (auto i : o.plan.pick) {
@@ -846,7 +834,8 @@ const char *const COMMON =
     "of that budget, >= 0, the same for every member, NULL when the relaxation was not solved; not the integer "
     "plan's marginal value, which can be 0 or much larger, and not unique when the LP is degenerate), status "
     "('optimal', 'feasible' = a solver stopped early, 'heuristic', 'infeasible', 'refused'), violated (with status "
-    "'infeasible': the budget, 'budget[k]', that cannot be met), guarantee, bound (an upper bound on the optimal "
+    "'infeasible' and guarantee 'exact': the budget, 'budget[k]', that cannot be met; NULL when only a heuristic "
+    "failed, since the budget its attempt overran need not be binding), guarantee, bound (an upper bound on the optimal "
     "value: the LP relaxation's, or the MIP's) and gap. status 'infeasible' returns NO plan (chosen, total_value, "
     "total_cost NULL); its guarantee 'exact' means infeasibility is proven (a budget below the sum of its cheapest "
     "options, or an infeasible LP/MIP), 'heuristic' that this member found no plan that fits although one may "
@@ -1019,7 +1008,7 @@ std::string ObjectivesTail() {
 	           "value, NULL::DOUBLE AS conf_low, NULL::DOUBLE AS conf_high FROM (SELECT _g, model_id, ['total_value', "
 	           "'bound', 'gap', 'proven_optimal', 'units'] || ['total_cost[' || _k || ']' FOR _k IN range(1, len(_b) "
 	           "+ 1)] || ['shadow_price[' || _k || ']' FOR _k IN range(1, len(_b) + 1)] AS _names, [_r.total_value, "
-	           "_r.bound, _r.gap, CASE WHEN _r.guarantee = 'exact' AND _r.status <> 'infeasible' THEN 1.0 ELSE 0.0 "
+	           "_r.bound, _r.gap, CASE WHEN _r.guarantee = 'exact' AND _r.bound IS NOT NULL THEN 1.0 ELSE 0.0 "
 	           "END, coalesce(list_max(_uis), 0)::DOUBLE] || [_r.total_cost[_k] FOR _k IN range(1, len(_b) + 1)] || "
 	           "[_r.shadow_price[_k] FOR _k IN range(1, len(_b) + 1)] AS _vals FROM (SELECT *, ") +
 	       " || " + BudgetText() + " || " + Dyn(" AS _b FROM _sol))) ORDER BY row_order");

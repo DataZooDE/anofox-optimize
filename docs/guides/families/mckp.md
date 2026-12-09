@@ -43,7 +43,7 @@ are within the budget, with no tolerance.
 | `total_value`, `total_cost` | the plan's value, and its cost per budget (the ordered sum) |
 | `shadow_price` | per budget, the **LP relaxation's** dual: how much the relaxation's value rises per extra unit of that budget. The same for every member; `>= 0`; NULL when the relaxation was not solved |
 | `status` | `optimal`, `feasible` (a solver stopped early), `heuristic`, `infeasible`, `refused` |
-| `violated` | with `status = 'infeasible'`: the budget that cannot be met, as `budget[k]` |
+| `violated` | with `status = 'infeasible'` and `guarantee = 'exact'`: the budget that cannot be met, as `budget[k]`; NULL when only a heuristic failed (the budget its attempt overran need not be binding) |
 | `guarantee`, `bound`, `gap` | the claim: `bound` is an upper bound on the optimum (the LP relaxation's, or the MIP's) |
 
 `shadow_price` is a property of the relaxation, not of your integer plan. The

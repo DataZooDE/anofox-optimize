@@ -69,7 +69,7 @@ const char *const ASSUMES_PACK =
 //! `a` is at least `b` up to a relative 1e-9: a solver's LP or MIP bound
 //! carries its feasibility tolerance.
 bool AtLeastUpToTolerance(double a, double b) {
-	return a >= b - 1e-9 * std::max(1.0, std::fabs(b));
+	return a >= b || solver::Agrees(a, b);
 }
 
 // ── the multi-dimensional knapsack ───────────────────────────────────────────
@@ -1084,7 +1084,7 @@ const char *const KNAPSACK_MD_PARAMETERS[] = {"data",       "item_col",      "di
 const char *const PACK_VECTOR_PARAMETERS[] = {"data", "item_col", "dim_col", "size_col", "capacity_data", nullptr};
 
 const char *const CERTIFICATE_METRICS = "'bound', 'gap', 'proven_optimal'";
-const char *const CERTIFICATE_VALUES = "_r.bound, _r.gap, CASE WHEN _r.guarantee = 'exact' THEN 1.0 ELSE 0.0 END";
+const char *const CERTIFICATE_VALUES = "_r.bound, _r.gap, CASE WHEN _r.guarantee = 'exact' AND _r.bound IS NOT NULL THEN 1.0 ELSE 0.0 END";
 
 const char *const PRODUCER_NOTE =
     " capacity_data is a table or '(SELECT ...)' with columns dim, capacity: one row per dimension, the same for "

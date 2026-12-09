@@ -79,10 +79,11 @@ FROM inputs;
 
 `schedule_best_of` does not use `schedule_exact`'s order and can lose to it, so on
 a small instance run both. With at most 10 jobs every scheduling member's `bound`
-is the optimum itself (it runs the exact dynamic program only to certify), so
-its `gap` already says how far it is; above 10 jobs the bound is a weak relaxation.
+is the optimum itself (it runs the exact dynamic program only to certify),
+unless the program's label budget (2^18) runs out, so its `gap` already says how
+far it is; above 10 jobs the bound is a weak relaxation.
 (`sequence_best_of` does run `sequence_exact` up to 15 jobs; above, `sequence_exact`
-answers `'refused'`.) `schedule_exact` refuses beyond 14 jobs and `knapsack_best_of`'s DP is
+answers `'refused'`.) `schedule_exact` answers `'refused'` beyond 14 jobs and `knapsack_best_of`'s DP is
 pseudo-polynomial (past its limits it falls back to greedy and labels the
 answer `'heuristic'`), so this
 works on a scaled-down version of your problem.
@@ -143,9 +144,9 @@ description names, and `gap = |objective - bound| / max(|objective|, 1)`; the `_
 | `guarantee` | meaning | `bound`, `gap` |
 |---|---|---|
 | `'exact'` | proven optimal — also a heuristic answer that meets a proven bound. With `status = 'infeasible'`: infeasibility is proven, and no plan comes back | the objective itself and gap 0; NULL for an infeasible result |
-| `'feasible'` | a solver plan that satisfies every constraint, stopped before the proof (time limit or `anofox_optimize_mip_gap`) | the solver's best bound and the remaining gap, when it has one |
-| `'heuristic'` | a valid plan from a member that proves nothing about optimality. With `status = 'infeasible'`: only this heuristic found no plan; one may exist, so try `best_of` | a bound when the family has one (L1 bins, Dantzig, LP), else NULL |
-| `'refused'` | the instance is outside the member's documented limits; every other field is NULL | NULL |
+| `'feasible'` | a valid solver plan without an optimality proof: the solver stopped at its time limit or `anofox_optimize_mip_gap`, the plan was repaired after the solver (`mckp_exact`), or the plan does not meet the solver's own bound (`lotsize_exact` at extreme demand ratios); a time-limit answer can differ between machines | the solver's best bound and the remaining gap, when it has one (`transport_*` has none) |
+| `'heuristic'` | a valid plan from a member that proves nothing about optimality. With `status = 'infeasible'` (`'not_found'` for `lotsize_*`): only this heuristic found no plan; one may exist, so try `best_of` | a bound when the family has one (L1 bins, Dantzig, LP), else NULL |
+| `'refused'` | outside the member's documented limits: too large, or a feature it does not support (`transport_lp` with `single_source`); for the LP/MIP members also a solve that stopped (time limit, numerical failure) before it had any plan. Every other field is NULL, and `status` carries the reason where the result has one | NULL |
 
 `'exact'` is a proof; `'heuristic'` with a bound says how far the answer can at
 most be from the optimum. Check the bound below against it: the extension's L1

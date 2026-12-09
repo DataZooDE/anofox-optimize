@@ -15,7 +15,7 @@ limit ([LP/MIP families](06-lp-mip-families.md)).
 | Function | Guarantee | Cost | Limit |
 |---|---|---|---|
 | `knapsack_best_of` (alias `knapsack_exact`) | where the DP runs: proven optimum for weights and capacity that are decimals of at most six places (tonnes to the gram) when the table at that unit is within the limits and the answer passes the re-check by the item-order sum in doubles; other weights (1/3, nine decimals, or six decimals whose table would pass a limit) are rounded up to 0.0001 for the DP and then carry no optimality guarantee, and decimal ones such as 0.1 can fall short (fits means summed in doubles, so 0.1 + 0.2 > 0.3) | O(n · capacity) | the DP runs up to **50 million cells** and within `anofox_optimize_knapsack_max_memory` (default `'512MB'`, `'64MB'` in DuckDB-Wasm); past them, the best greedy answer, labelled `'heuristic'` with the Dantzig bound |
-| `schedule_exact` | proven optimum | exponential | refuses above **14 jobs** |
+| `schedule_exact` | proven optimum | exponential | above **14 jobs** returns `guarantee = 'refused'`, every other field NULL |
 | `sequence_exact` | proven optimum, symmetric or one-way setups | O(2ⁿ · n²) time, 2ⁿ · n states | above **15 jobs** returns `guarantee = 'refused'`, every other field NULL |
 | `sequence_best_of` | proven optimum up to 15 jobs (it runs `sequence_exact`) | as `sequence_exact`, then the heuristics | above 15 jobs the best heuristic, `'heuristic'` |
 | `mckp_exact` | proven optimum | DP O(options · budget) with one budget and whole-number costs; else a MIP | DP up to 20 million unit·budget cells; MIP refused above **20000 options** |

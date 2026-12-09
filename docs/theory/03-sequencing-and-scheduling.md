@@ -135,8 +135,8 @@ solver returns 60, matching an independent computation.
 
 The cost is that the state space is no longer bounded by `2ⁿ · n` but by the
 frontier sizes, which is why the limit is 14 jobs rather than 20. The
-function refuses beyond that with an error naming the heuristic to use
-instead.
+function refuses beyond that: `guarantee = 'refused'`, every other field
+NULL, so a query over many groups still answers the ones within the limit.
 
 ## Which to reach for
 
