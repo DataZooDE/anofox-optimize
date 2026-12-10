@@ -53,9 +53,11 @@ FROM (SELECT opt_knapsack_md_greedy_dominant([x * sc FOR x IN v], w, cap) AS r
 # One item, demand 0.9 in period 1 and D in period 3, setup 1000, backlog 100 per unit and period. The
 # optimum is one setup in period 3 with the 0.9 backlogged two periods: 1180. At D = 1e8 the setup link
 # x <= big_m * y let a lot ride on y ~ 9e-9 and the plan read back cost 2000, labelled 'exact'.
+# The total is rounded: at D = 1e8 the wasm build reads back 1180.0999999940395 (solver tolerance on a
+# model of that size), which is the right plan; the defect this guards against is 2000.
 
 query IIT
-SELECT D, r.total_cost, r.guarantee IN ('exact', 'feasible')
+SELECT D, round(r.total_cost), r.guarantee IN ('exact', 'feasible')
 FROM (SELECT D, opt_lotsize_exact([[[0.9, 0.0, D]]],
         [{'holding_cost': 1.0, 'setup_cost': 1000.0, 'setup_time': 0.0, 'min_lot': 0.0, 'max_lot': NULL,
           'lot_multiple': 0.0, 'initial_inventory': 0.0, 'backlog_cost': 100.0}],
