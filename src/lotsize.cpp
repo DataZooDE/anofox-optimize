@@ -422,8 +422,10 @@ bool PeriodFits(const Instance &in, const Plan &p, idx_t t) {
 	return true;
 }
 
+//! Rounding noise in a quantity of this size: relative, with no absolute floor, so a shortfall is never
+//! waved through because the demand is small (a floor of 1 accepted 1e-8 short at demand 1e3 as met).
 double Tolerance(double scale) {
-	return 1e-9 * std::max(1.0, std::fabs(scale));
+	return solver::CERTIFY_TOLERANCE * std::fabs(scale);
 }
 
 enum class Kind { PLAN, INFEASIBLE, NOT_FOUND, REFUSED };
@@ -983,6 +985,28 @@ bool ReadPlan(const Instance &in, const Model &m, const std::vector<double> &x, 
 	return true;
 }
 
+//! The plan for the setups the MIP decided, re-solved with those setups FIXED. The setup link is
+//! x <= big_m * y, and the solver accepts y as integral within its tolerance (1e-6): with a big big_m a lot
+//! can ride on y = 9e-9 and pay almost none of its setup. Reading that lot (y = q > 0) then charged the full
+//! setup the solver never paid, and the costlier plan was labelled 'exact' (horizon demand 1e8: 2000
+//! against 1180). Rounding y first and producing only where a setup was really decided removes the leak.
+bool FixedSetupPlan(const Instance &in, const Model &m, const std::vector<double> &x,
+                    const solver::SolveOptions &options, Outcome &o) {
+	auto fixed = BuildModel(in);
+	for (idx_t i = 0; i < in.N; i++) {
+		for (idx_t t = 0; t < in.T; t++) {
+			const auto col = m.y[i][t];
+			const double y = x[static_cast<size_t>(col)] > 0.5 ? 1.0 : 0.0;
+			fixed.lp.col_lower[fixed.y[i][t]] = fixed.lp.col_upper[fixed.y[i][t]] = y;
+		}
+	}
+	const auto r = solver::Solve(fixed.lp, options);
+	if (r.status != solver::SolveStatus::OPTIMAL && r.status != solver::SolveStatus::FEASIBLE) {
+		return false;
+	}
+	return ReadPlan(in, fixed, r.x, o.plan) && Evaluate(in, o);
+}
+
 Outcome Exact(const Instance &in, const solver::SolveOptions &options) {
 	Outcome o(in);
 	const auto m = BuildModel(in);
@@ -999,7 +1023,14 @@ Outcome Exact(const Instance &in, const solver::SolveOptions &options) {
 		o.cert = Certificate::ProvenInfeasible();
 		return o;
 	}
-	if (!ReadPlan(in, m, r.x, o.plan) || !Evaluate(in, o)) {
+	// Two readings of the solver's answer: its lots as they are (setups where something is made), and the
+	// plan re-solved with its rounded setups fixed. The cheaper plan that meets the demand is the answer.
+	Outcome fixed(in);
+	const bool fixed_ok = FixedSetupPlan(in, m, r.x, options, fixed);
+	const bool read_ok = ReadPlan(in, m, r.x, o.plan) && Evaluate(in, o);
+	if (fixed_ok && (!read_ok || fixed.total < o.total)) {
+		o = std::move(fixed);
+	} else if (!read_ok) {
 		o.kind = Kind::NOT_FOUND;
 		o.status = "not_found";
 		o.cert = Certificate();
@@ -1007,15 +1038,20 @@ Outcome Exact(const Instance &in, const solver::SolveOptions &options) {
 	}
 	o.kind = Kind::PLAN;
 	o.dual = FixedSetupDuals(in, o.plan, options);
-	if (r.status == solver::SolveStatus::OPTIMAL) {
+	// The claim is judged on the plan actually returned, against the solver's dual bound: a plan that does
+	// not meet it is 'feasible' with the real gap, never 'exact' by the solver's word alone.
+	const double bound = r.status == solver::SolveStatus::OPTIMAL ? r.objective : r.bound;
+	const bool has_bound = r.status == solver::SolveStatus::OPTIMAL || r.has_bound;
+	if (has_bound && (o.total <= bound || solver::Agrees(o.total, bound, solver::SOLVER_CERTIFY_TOLERANCE))) {
 		o.status = "optimal";
 		o.cert = Certificate::Exact(o.total);
 	} else {
 		o.status = "feasible";
+		o.cert = Certificate();
 		o.cert.guarantee = Guarantee::FEASIBLE;
-		if (r.has_bound) {
-			o.cert.bound = r.bound;
-			o.cert.gap = solver::RelativeGap(o.total, r.bound);
+		if (has_bound) {
+			o.cert.bound = bound;
+			o.cert.gap = solver::RelativeGap(o.total, bound);
 		}
 	}
 	return o;
@@ -1416,8 +1452,8 @@ std::string ObjectivesTail() {
 	       "SELECT model_id, metric, value, NULL::DOUBLE AS conf_low, NULL::DOUBLE AS conf_high, row_number() OVER "
 	       "(ORDER BY model_id, metric) AS row_order FROM (SELECT model_id, unnest(['backlog_cost', 'bound', 'gap', "
 	       "'holding_cost', 'proven_optimal', 'setup_cost', 'setups', 'total_cost']) AS metric, "
-	       "unnest([_r.backlog_cost, _r.bound, _r.gap, _r.holding_cost, CASE WHEN _r.guarantee = 'exact' THEN 1.0 "
-	       "ELSE 0.0 END, _r.setup_cost, CAST(list_sum(CAST(flatten(_r.setup) AS INTEGER[])) AS DOUBLE), "
+	       "unnest([_r.backlog_cost, _r.bound, _r.gap, _r.holding_cost, CASE WHEN _r.guarantee = 'exact' AND _r.bound IS NOT NULL "
+	       "THEN 1.0 ELSE 0.0 END, _r.setup_cost, CAST(list_sum(CAST(flatten(_r.setup) AS INTEGER[])) AS DOUBLE), "
 	       "_r.total_cost]) AS value FROM _v UNION ALL SELECT model_id, 'utilization[' || _rnames[a.r]::VARCHAR || "
 	       "',p' || _pnames[b.t]::VARCHAR || ']', _r.utilization[a.r][b.t] FROM _v, range(1, len(_rnames) + 1) "
 	       "a(r), range(1, len(_pnames) + 1) b(t)) ORDER BY row_order";

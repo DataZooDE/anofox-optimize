@@ -279,17 +279,30 @@ FROM objectives WHERE machine = 'M1' AND metric = 'late_jobs';
 -- ============================================================================
 -- SECTION 7: Limits
 -- ============================================================================
--- schedule_exact is Held-Karp with labels and exponential: it REFUSES more than 14 jobs
--- with an error naming the heuristic to use instead (not run here: an error would stop
--- this script). best_of has no size limit and does not use exact's order; with at most
--- 10 jobs every member runs exact's dynamic program only to certify its own order.
+-- schedule_exact is Held-Karp with labels and exponential: it REFUSES more than 14 jobs,
+-- answering guarantee 'refused' with every other field NULL (like sequence_exact), so a
+-- schedule_by over many groups still answers the small ones. best_of has no size limit
+-- and does not use exact's order; with at most 10 jobs every member runs exact's dynamic
+-- program only to certify its own order.
 
 .print ''
 .print '>>> SECTION 7: Limits'
 .print '-----------------------------------------------------------------------------'
 
-SELECT bool_or(description LIKE '%REFUSES more than 14 jobs%') AS exact_documents_its_14_job_limit
-FROM duckdb_functions() WHERE function_name = 'opt_schedule_exact';
+-- The limit itself, not its description: 14 jobs are solved and proven, 15 are refused.
+WITH q AS (
+    SELECT n,
+           [((i * 7) % 5 + 1)::DOUBLE FOR i IN range(n)] AS p,
+           [((i * 11) % 13 + 4)::DOUBLE FOR i IN range(n)] AS d,
+           [((i * 3) % 4 + 1)::DOUBLE FOR i IN range(n)] AS w,
+           [((i * 5) % 3)::DOUBLE FOR i IN range((n + 1) * (n + 1))] AS m
+    FROM (VALUES (14), (15)) v(n)
+), r AS (SELECT n, opt_schedule_exact(p, d, w, m, n) AS r FROM q)
+SELECT bool_and(r.guarantee = 'exact' AND r.bound = r.total_weighted_tardiness) FILTER (WHERE n = 14)
+           AS exact_solves_and_proves_14_jobs,
+       bool_and(r.guarantee = 'refused' AND r.total_weighted_tardiness IS NULL AND r."order" IS NULL)
+           FILTER (WHERE n = 15) AS exact_refuses_15_jobs_with_a_row
+FROM r;
 
 .print ''
 .print '============================================================================='

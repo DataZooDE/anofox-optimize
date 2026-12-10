@@ -17,6 +17,8 @@
 //   bound      a proven bound on the optimum of the family's PRIMARY objective
 //              (each description names it); NULL when none is known
 //   gap        |objective - bound| / max(|objective|, 1); NULL without a bound
+//              'exact' is decided by solver::Agrees (relative, no floor), not
+//              by gap: on values far below 1 a gap can be tiny and still real.
 //
 // The three fields are always the LAST three children of a result STRUCT, so
 // existing child indices and field access are unchanged.
@@ -58,8 +60,10 @@ struct Certificate {
 			c.bound = bound;
 			c.gap = solver::RelativeGap(objective, bound);
 			// A heuristic answer that meets a proven bound IS optimal: say so.
-			if (c.gap == 0.0) {
-				c.guarantee = Guarantee::EXACT;
+			// Relative only (solver::Agrees): an absolute floor made every answer
+			// on a small-valued instance "meet" its bound.
+			if (solver::Agrees(objective, bound)) {
+				return Exact(objective);
 			}
 		}
 		return c;

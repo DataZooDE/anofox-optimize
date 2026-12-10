@@ -29,7 +29,8 @@ struct Schedule {
 	vector<idx_t> order;
 	double total_weighted_tardiness = 0;
 	double makespan = 0;
-	bool proven = false; // schedule_exact's answer: the proven optimum
+	bool proven = false;  // schedule_exact's answer: the proven optimum
+	bool refused = false; // outside the member's documented limit: guarantee 'refused', every field NULL
 };
 
 struct Instance {
@@ -304,12 +305,11 @@ bool ParetoSchedule(const Instance &inst, idx_t label_budget, Schedule *out) {
 Schedule ExactSchedule(const Instance &inst) {
 	const idx_t n = inst.n;
 	if (n > SCHEDULE_EXACT_MAX_JOBS) {
-		throw InvalidInputException(
-		    "anofox_optimize_schedule_exact is exponential and refuses more than %llu jobs "
-		    "(got %llu). Use anofox_optimize_schedule_local_search or "
-		    "anofox_optimize_schedule_best_of, which handle any size but are heuristic.",
-		    static_cast<unsigned long long>(SCHEDULE_EXACT_MAX_JOBS),
-		    static_cast<unsigned long long>(n));
+		// Like sequence_exact, knapsack_md_exact and pack_vector_exact: a 'refused' row, not an error, so a
+		// schedule_by over many groups still answers the groups within the limit.
+		Schedule s;
+		s.refused = true;
+		return s;
 	}
 	Schedule s;
 	ParetoSchedule(inst, 0, &s);
@@ -502,13 +502,13 @@ static void AddSchedulingFunction(ExtensionLoader &loader, const string &name,
 					    throw InvalidInputException(
 					        "job %llu has processing time %f — must be >= 0; a negative "
 					        "duration would let the clock run backwards",
-					        static_cast<uint64_t>(i), inst.processing[i]);
+					        static_cast<uint64_t>(i + 1), inst.processing[i]);
 				    }
 				    if (inst.priority[i] < 0) {
 					    throw InvalidInputException(
 					        "job %llu has priority %f — must be >= 0; a negative priority rewards "
 					        "lateness, which makes schedule_exact's pruning unsound",
-					        static_cast<uint64_t>(i), inst.priority[i]);
+					        static_cast<uint64_t>(i + 1), inst.priority[i]);
 				    }
 			    }
 			    for (idx_t k = 0; k < inst.setup.size(); k++) {
@@ -516,11 +516,20 @@ static void AddSchedulingFunction(ExtensionLoader &loader, const string &name,
 					    throw InvalidInputException(
 					        "setup matrix entry %llu is %f — must be >= 0; a negative setup time "
 					        "would let the clock run backwards",
-					        static_cast<uint64_t>(k), inst.setup[k]);
+					        static_cast<uint64_t>(k + 1), inst.setup[k]);
 				    }
 			    }
 
 			    const auto s = inst.n == 0 ? Schedule {} : fn(inst);
+			    if (s.refused) {
+				    order_out[row].offset = offset;
+				    order_out[row].length = 0;
+				    for (idx_t k = 0; k < 3; k++) {
+					    FlatVector::SetNull(duckdb_compat::StructChild(entries[k]), row, true);
+				    }
+				    PutCertificate(entries, row, Certificate::Refused());
+				    continue;
+			    }
 			    twt_out[row] = s.total_weighted_tardiness;
 			    mk_out[row] = s.makespan;
 			    order_out[row].offset = offset;
@@ -599,9 +608,7 @@ void RegisterSchedulingFunctions(ExtensionLoader &loader) {
 	                    "set, last job). Weighted tardiness with sequence-dependent setups is "
 	                    "NP-hard, so this is exponential: it REFUSES more than " +
 	                        std::to_string(SCHEDULE_EXACT_MAX_JOBS) +
-	                        " jobs with an "
-	                        "error naming the heuristic to use instead, rather than running for "
-	                    "hours. Use it to check how far a heuristic really is on a small "
+	                        " jobs: guarantee 'refused' and every other field NULL, rather than running for ""hours. Use it to check how far a heuristic really is on a small "
 	                    "instance." + shape,
 	                    "schedule_exact" + ex);
 	AddSchedulingFamily(loader, "schedule_local_search", TardinessLocalSearch,

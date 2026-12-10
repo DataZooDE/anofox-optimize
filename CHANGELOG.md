@@ -1,5 +1,71 @@
 # Changelog
 
+## v2026.12.09
+
+Fixes from a post-release review of v2026.12.05/v2026.12.06. Several results were labelled `'exact'` that were
+not proven; if you stored or ranked on `guarantee` or `proven_optimal` from those releases, re-run the affected
+calls listed below.
+
+### Fixed: `'exact'` claims that were not proven
+
+- **MIP members on small-valued instances** (`mckp_exact`, `knapsack_md_exact`, `pack_vector_exact`,
+  `lotsize_exact`, `transport_mip`, and every `best_of` that uses them). HiGHS judges optimality with absolute
+  tolerances, so with costs or values far below 1 it stopped at a fraction of the optimum and reported it
+  optimal: `mckp_exact` with values ×1e-10 returned 20495 (rescaled) against 23545, labelled `'exact'`. The
+  objective is now scaled to a largest |cost| of 1 before solving (ordinary instances are passed as before), the
+  solver's absolute MIP gap is 0, and a result is `'exact'` only when the plan meets the solver's own dual bound
+  within a relative 1e-6. Otherwise it is `'feasible'` with the real bound and gap.
+- **Heuristics on small-valued instances.** "The answer meets its bound" used a tolerance of
+  `1e-9 · max(1, |x|)`, so below about 1e-9 every heuristic met its bound: `knapsack_md_greedy_dominant` at
+  ×1e-13 returned 16210 `'exact'` against an optimum of 16250. The comparison is now purely relative, the same
+  rule (`solver::Agrees`) in every family. The public `gap` formula is unchanged.
+- **`lotsize_exact` at large demand.** The setup link `x ≤ big_m · y` let a lot ride on `y ≈ 9e-9` (inside the
+  solver's integrality tolerance) and pay almost none of its setup; reading the plan then charged the full setup,
+  and the costlier plan was labelled `'exact'` (horizon demand 1e8: 2000 against 1180). The plan is now re-solved
+  with the rounded setups fixed, the cheaper reading is returned, and it is `'exact'` only when it meets the
+  solver's dual bound; at extreme demand ratios the answer may now be `'feasible'` with its gap.
+- **`proven_optimal` was 1.0 for proven-infeasible results** in every `_objectives_by` except `mckp`. A
+  proven-infeasible result is `'exact'` about the infeasibility but has no plan; `proven_optimal` is now 1.0
+  only for `'exact'` with a plan (bound not NULL). A search ranking on it rewarded plans that do not exist.
+
+### Fixed
+
+- **Grouped `_by` with a pairs table matched by (group, id)** raises an error when a pair is labelled with a
+  group that is not in the data (`'b'` against `'B'`), naming the label and the groups. Before, that group was
+  solved with every pair 0 and reported `'exact'` 0.
+- **`transport_*` keeps the plan of the last objective stage that solved** when a later stage fails (time
+  limit, solver error), and returns it as `'feasible'`. Before, a valid plan was discarded and the result was
+  `'refused'` with no flow. A proven-infeasible transport model is `'exact'`, not `'refused'`. A solve that
+  stops before it has any plan (time limit, numerical failure) is still `'refused'` with the reason in
+  `status`; the docs now say so (`transport_mip` with `single_source` on supplies around 1e9 can stall).
+- **`mckp_*` heuristics no longer name a budget** in `violated` when only the heuristic failed: the budget its
+  attempt overran need not be binding (`lp_rounding` solved such an instance exactly). `violated` is set when the
+  infeasibility is proven (`guarantee = 'exact'`).
+- **`lotsize_*` demand coverage** uses a relative tolerance: a shortfall is no longer waved through because the
+  demand is small.
+- `schedule_*` validation errors count jobs and setup entries from 1, like SQL lists.
+
+### Changed
+
+- **`schedule_exact` above 14 jobs returns a `'refused'` row** (every other field NULL) instead of raising an
+  error, like `sequence_exact`, `knapsack_md_exact` and `pack_vector_exact`. A `schedule_by` with
+  `algorithms := [..., 'exact']` over many groups now answers the groups within the limit instead of failing.
+
+### Docs and examples
+
+- The README's bounds paragraph described the scheduling bound as cheapest-setup and the waves bound as L1;
+  both changed in v2026.12.06 (scheduling: the proven optimum up to 10 jobs; waves: the fractional relaxation).
+- One definition of `'feasible'` and `'refused'` in the README, theory 06, guide 04 and the certificates
+  example; `lotsize_*`'s `not_found`; both forms of `violated` (`capacity[r1,p3]` from the scalar,
+  `capacity[oven,p3]` from `lotsize_by`); the scheduling bound's label-budget caveat.
+- `make check-docs` treats a boolean in a row with other values as a check unless the column is a known
+  decision (`listed`, `selected`, ...). Before, checks such as `every_job_once` next to a `model_id` could not
+  fail.
+- Example checks that could not fail or asserted the wrong rule: the scheduling limit is checked by behavior
+  (14 jobs proven, 15 refused), not by the description text; the certificates example asserts
+  "'exact' implies optimal" (not the converse), pins its `'feasible'` demo, checks the bound's side, and checks
+  that proven-infeasible results are not `proven_optimal`.
+
 ## v2026.12.06
 
 Fixes found while writing the runnable examples, shipped before v2026.12.05 goes to the community registry so

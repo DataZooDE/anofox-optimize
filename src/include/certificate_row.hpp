@@ -31,14 +31,14 @@ void PutCertificate(Entries &entries, idx_t row, const Certificate &c) {
 //! further on the wrong side is left as it is, so a broken bound stays visible.
 inline Certificate CertifyMinimum(double objective, double lower_bound) {
 	if (std::isfinite(lower_bound) && lower_bound > objective &&
-	    lower_bound - objective <= 1e-9 * std::max(1.0, std::fabs(objective))) {
+	    solver::Agrees(objective, lower_bound)) {
 		lower_bound = objective;
 	}
 	return Certificate::Heuristic(objective, lower_bound);
 }
 inline Certificate CertifyMaximum(double objective, double upper_bound) {
 	if (std::isfinite(upper_bound) && upper_bound < objective &&
-	    objective - upper_bound <= 1e-9 * std::max(1.0, std::fabs(objective))) {
+	    solver::Agrees(objective, upper_bound)) {
 		upper_bound = objective;
 	}
 	return Certificate::Heuristic(objective, upper_bound);

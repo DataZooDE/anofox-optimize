@@ -109,12 +109,17 @@ Every result of every family, these and the combinatorial ones, ends with
 | `guarantee` | claim |
 |---|---|
 | `exact` | proven optimal, or, with status `infeasible`, proven infeasible |
-| `feasible` | a valid plan from a solver stopped by the time limit or the MIP gap |
-| `heuristic` | a valid plan, optimality not proven; with status `infeasible`, only this member found no plan |
-| `refused` | outside the member's documented limits; every other field NULL |
+| `feasible` | a valid solver plan without an optimality proof: the solver stopped at its time limit or `anofox_optimize_mip_gap`, the plan was repaired after the solver (`mckp_exact`), or the plan does not meet the solver's own bound (`lotsize_exact` at extreme demand ratios); a time-limit answer can differ between machines; bound and gap when the solver has one (`transport_*` has none) |
+| `heuristic` | a valid plan, optimality not proven; with status `infeasible`, only this member found no plan (`lotsize_*` reports this as status `not_found`; its `infeasible` is always `exact`) |
+| `refused` | outside the member's documented limits: too large, or a feature it does not support (`transport_lp` with `single_source`); for the LP/MIP members also a solve that stopped (time limit, numerical failure) before it had any plan. Every other field is NULL, and `status` carries the reason where the result has one |
 
-`'refused'` is never a failure to solve. It means the instance is larger than
-the member's documented limit, and `best_of` still answers. See
+`'refused'` means the instance is outside the member's documented limits, or a
+solve stopped before it had any plan (the time limit, or a numerical failure:
+`transport_mip` with `single_source` on supplies around 1e9 makes every flow an
+integer and can stall); `status` names the reason, and `best_of` still answers. `'exact'` is decided
+by a purely relative comparison of the plan's objective with the solver's own
+dual bound (HiGHS' tolerance, 1e-6 relative), never by the solver's status
+alone, so it does not depend on the units of the values. See
 [Complexity and Limits](05-complexity-and-limits.md) for each limit.
 
 ## Where the LP families are weak

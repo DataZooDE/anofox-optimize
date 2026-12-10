@@ -14,13 +14,13 @@ description: >
   optimization result is feasible or any good, which algorithm did best on the
   user's data, how far a heuristic is from optimal, what optimizing saves over
   today's policy, or how to write a test that could actually fail.
-version: 2026.12.06
+version: 2026.12.09
 user-invocable: false
 ---
 
 # Anofox Optimize — Evaluate and Compare
 
-**Extension:** `anofox_optimize` v2026.12.06 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.09 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 An optimizer's output looks equally plausible whether it is optimal or badly
 wrong. This library's own scheduling local search once returned 168 on an
@@ -83,7 +83,7 @@ Same arguments as the matching `*_by`; one row per group, algorithm and metric
 (`model_id, metric, value, conf_low, conf_high, row_order`; the confidence
 columns are NULL — these are deterministic decisions). Every summary also has
 the metrics `bound` and `gap` (NULL value when no bound is known) and
-`proven_optimal` (1.0 when the guarantee is `'exact'`, else 0.0), not repeated
+`proven_optimal` (1.0 when the guarantee is `'exact'` with a plan, else 0.0; a proven-infeasible result is 0.0), not repeated
 in the table below.
 
 | Objectives | Metrics |

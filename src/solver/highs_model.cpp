@@ -45,18 +45,45 @@ double RelativeGap(double objective, double bound) {
 	return std::fabs(objective - bound) / std::max(std::fabs(objective), 1.0);
 }
 
+bool Agrees(double objective, double bound, double rel_tol) {
+	if (!std::isfinite(objective) || !std::isfinite(bound)) {
+		return false;
+	}
+	return std::fabs(objective - bound) <= rel_tol * std::max(std::fabs(objective), std::fabs(bound));
+}
+
 namespace {
 
 double Clip(double v) {
 	return v >= INF ? kHighsInf : (v <= -INF ? -kHighsInf : v);
 }
 
-HighsLp ToLp(const LinearTemplate &m, bool relax) {
+//! The factor the objective is multiplied by before HiGHS sees it. HiGHS
+//! judges optimality with ABSOLUTE tolerances (feasibility 1e-6, MIP gap), so on
+//! an instance whose costs are all far below 1 it stopped at a fraction of the
+//! optimum and called that optimal: mckp_exact with values x1e-10 returned 20495
+//! (rescaled) against 23545. Costs are brought up to a largest |cost| of 1; the
+//! objective, bound and duals are scaled back. Costs of 1 or more are passed as
+//! they are, so ordinary instances solve exactly as before.
+double ObjectiveScale(const LinearTemplate &m) {
+	double largest = 0;
+	for (auto c : m.objective) {
+		if (std::isfinite(c)) {
+			largest = std::max(largest, std::fabs(c));
+		}
+	}
+	return largest > 0 && largest < 1.0 ? 1.0 / largest : 1.0;
+}
+
+HighsLp ToLp(const LinearTemplate &m, bool relax, double scale = 1.0) {
 	HighsLp lp;
 	lp.num_col_ = static_cast<HighsInt>(m.objective.size());
 	lp.num_row_ = static_cast<HighsInt>(m.rows.size());
 	lp.sense_ = m.maximize ? ObjSense::kMaximize : ObjSense::kMinimize;
 	lp.col_cost_ = m.objective;
+	for (auto &c : lp.col_cost_) {
+		c *= scale;
+	}
 	lp.col_lower_.resize(m.col_lower.size());
 	lp.col_upper_.resize(m.col_upper.size());
 	std::transform(m.col_lower.begin(), m.col_lower.end(), lp.col_lower_.begin(), Clip);
@@ -111,6 +138,9 @@ void Configure(Highs &h, const SolveOptions &o) {
 	h.setOptionValue("presolve", "on");
 	h.setOptionValue("time_limit", o.time_limit);
 	h.setOptionValue("mip_rel_gap", o.mip_gap);
+	// HiGHS' default absolute gap (1e-6) let a solve stop early on small-valued
+	// instances; the claim is judged afterwards by Agrees, relative only.
+	h.setOptionValue("mip_abs_gap", 0.0);
 }
 
 //! Which constraint group cannot be met: minimise total slack over a copy of
@@ -176,13 +206,18 @@ std::vector<double> FixedLpDuals(const LinearTemplate &m, const std::vector<doub
 		}
 	}
 	f.integer.clear();
+	const double scale = ObjectiveScale(f);
 	Highs h;
 	Configure(h, o);
-	if (h.passModel(ToLp(f, true)) == HighsStatus::kError || h.run() == HighsStatus::kError ||
+	if (h.passModel(ToLp(f, true, scale)) == HighsStatus::kError || h.run() == HighsStatus::kError ||
 	    h.getModelStatus() != HighsModelStatus::kOptimal) {
 		return {};
 	}
-	return h.getSolution().row_dual;
+	auto dual = h.getSolution().row_dual;
+	for (auto &d : dual) {
+		d /= scale;
+	}
+	return dual;
 }
 
 SolveResult Run(const LinearTemplate &m, const SolveOptions &o, bool relax) {
@@ -193,9 +228,10 @@ SolveResult Run(const LinearTemplate &m, const SolveOptions &o, bool relax) {
 		return r;
 	}
 	const bool mip = !relax && m.HasIntegers();
+	const double scale = ObjectiveScale(m);
 	Highs h;
 	Configure(h, o);
-	if (h.passModel(ToLp(m, relax)) == HighsStatus::kError) {
+	if (h.passModel(ToLp(m, relax, scale)) == HighsStatus::kError) {
 		r.reason = "the solver rejected the generated model";
 		return r;
 	}
@@ -221,28 +257,31 @@ SolveResult Run(const LinearTemplate &m, const SolveOptions &o, bool relax) {
 		return r;
 	}
 	r.x = h.getSolution().col_value;
-	r.objective = info.objective_function_value;
+	r.objective = info.objective_function_value / scale;
 	if (mip) {
-		r.bound = info.mip_dual_bound;
-		r.has_bound = std::isfinite(r.bound) && std::fabs(r.bound) < kHighsInf;
+		r.bound = info.mip_dual_bound / scale;
+		r.has_bound = std::isfinite(info.mip_dual_bound) && std::fabs(info.mip_dual_bound) < kHighsInf;
 		r.row_dual = FixedLpDuals(m, r.x, o);
 	} else {
 		r.bound = r.objective; // an optimal LP is its own bound
 		r.has_bound = r.status == SolveStatus::OPTIMAL;
 		if (h.getSolution().dual_valid) {
 			r.row_dual = h.getSolution().row_dual;
+			for (auto &d : r.row_dual) {
+				d /= scale;
+			}
 		}
 	}
 	r.gap = r.has_bound ? RelativeGap(r.objective, r.bound) : 0.0;
-	// Proven optimal at a requested gap of 0: the bound equals the objective up
-	// to the solver's tolerances, so report the claim it makes, gap 0. With a
-	// positive mip_gap HiGHS calls an answer "optimal" inside that gap, which
-	// is NOT a proof of optimality: report it as FEASIBLE with the real gap.
+	// HiGHS' "optimal" is a claim within its tolerances, and with a positive
+	// mip_gap within that gap: neither is a proof. A MIP is reported OPTIMAL
+	// only when its own dual bound meets the objective (relative, no absolute
+	// floor); otherwise FEASIBLE with the real bound and gap.
 	if (r.status == SolveStatus::OPTIMAL) {
-		if (!mip || o.mip_gap == 0.0) {
+		if (!mip || (r.has_bound && Agrees(r.objective, r.bound, SOLVER_CERTIFY_TOLERANCE))) {
 			r.bound = r.objective;
 			r.gap = 0.0;
-		} else if (r.gap > 0.0) {
+		} else {
 			r.status = SolveStatus::FEASIBLE;
 		}
 	}

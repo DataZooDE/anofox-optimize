@@ -406,7 +406,7 @@ LexResult SolveLex(const Instance &in, const vector<bool> &use, bool integer, bo
 	vector<int64_t> stage_row;
 	vector<vector<double>> grad; // dV_l/ds_i per finished stage
 	bool duals_ok = !integer;
-	solver::SolveResult r;
+	solver::SolveResult r, last; // last: the most recent stage that solved
 	for (idx_t s = 0; s < stages.size(); s++) {
 		vector<double> f(model.objective.size(), 0.0);
 		for (idx_t k = 0; k < in.L(); k++) {
@@ -443,6 +443,15 @@ LexResult SolveLex(const Instance &in, const vector<bool> &use, bool integer, bo
 			r = solver::Solve(model, options);
 		}
 		if (r.status == solver::SolveStatus::REFUSED || r.status == solver::SolveStatus::INFEASIBLE) {
+			if (s > 0) {
+				// A later stage failed (time limit, solver error, rounding): the previous stage's plan is
+				// feasible and already optimal for the earlier objectives, so it is the answer, unproven.
+				// Throwing it away returned 'refused' with no plan where a valid plan was in hand.
+				r = std::move(last);
+				out.all_optimal = false;
+				duals_ok = false;
+				break;
+			}
 			out.status = r.status;
 			out.reason = r.reason;
 			out.violated = r.violated;
@@ -465,6 +474,7 @@ LexResult SolveLex(const Instance &in, const vector<bool> &use, bool integer, bo
 		} else {
 			duals_ok = false;
 		}
+		last = r;
 		if (s + 1 < stages.size()) {
 			solver::LinearRow hold;
 			hold.group = "objective[" + std::to_string(s + 1) + "]";
@@ -523,7 +533,7 @@ Plan FromLex(const Instance &in, LexResult lex) {
 		p.infeasible = true;
 		p.status = "infeasible";
 		p.violated = lex.violated;
-		p.cert = Certificate::Refused();
+		p.cert = Certificate::ProvenInfeasible(); // 'refused' means outside the documented limits only
 		return p;
 	}
 	Plan p;
@@ -938,7 +948,7 @@ constexpr const char *OBJECTIVES_TAIL =
     "CASE WHEN _r.flow IS NULL THEN NULL ELSE coalesce(list_sum(_r.flow), 0) END, _r.gap, _r.min_fill, "
     "CASE WHEN _r.flow IS NULL THEN NULL ELSE coalesce(list_sum([_pri[j] * (_dem[j] - _r.unmet[j]) "
     "FOR j IN range(1, len(_dem) + 1)]), 0) END, "
-    "CASE WHEN _r.guarantee = 'exact' THEN 1.0 ELSE 0.0 END, _r.total_cost, "
+    "CASE WHEN _r.guarantee = 'exact' AND _r.bound IS NOT NULL THEN 1.0 ELSE 0.0 END, _r.total_cost, "
     "CASE WHEN _r.flow IS NULL THEN NULL ELSE coalesce(list_sum(_r.unmet), 0) END]) AS value FROM _sol) "
     "ORDER BY row_order";
 
@@ -978,7 +988,7 @@ void RegisterProducers(ExtensionLoader &loader) {
 		            : "Table macro: the objectives of an allocation per algorithm (the anofox integration contract's "
 		              "`summary` schema): model_id (the algorithm), metric (bound, delivered, gap, min_fill, "
 		              "priority_value, proven_optimal, total_cost, unmet), value, conf_low, conf_high. bound and gap "
-		              "are NULL when unknown; proven_optimal is 1.0 for guarantee 'exact', else 0.0. Same arguments "
+		              "are NULL when unknown; proven_optimal is 1.0 for guarantee 'exact' with a plan, else 0.0 (a proven-infeasible result is 0.0). Same arguments "
 		              "as transport_by.";
 		const std::string example =
 		    is_long ? "SELECT * FROM opt_transport_by('brake_plants', 'brake_customers', 'brake_freight', "

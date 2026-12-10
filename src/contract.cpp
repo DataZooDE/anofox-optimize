@@ -98,7 +98,7 @@ constexpr const char *SEQUENCE_PATH =
 constexpr const char *CERT_IN = ", _r.guarantee AS guarantee, _r.bound AS bound, _r.gap AS gap";
 constexpr const char *CERT_OUT = "guarantee, bound, gap, ";
 const std::string CERT_NAMES = ", 'bound', 'gap', 'proven_optimal'";
-const std::string CERT_VALUES = ", _r.bound, _r.gap, CASE WHEN _r.guarantee = 'exact' THEN 1.0 ELSE 0.0 END";
+const std::string CERT_VALUES = ", _r.bound, _r.gap, CASE WHEN _r.guarantee = 'exact' AND _r.bound IS NOT NULL THEN 1.0 ELSE 0.0 END";
 const std::string CERT_NOTE = " The last columns before row_order, guarantee, bound and gap, are the solver's certificate "
                               "for that algorithm (the same on each of its rows): see the scalar members.";
 // Pairs tables under group_col (setup_data, substitution_data, covariance_data): matched by (group, id) when the
@@ -109,7 +109,7 @@ const std::string PAIRS_GROUP_NOTE =
     "across groups, not within one). A pairs table without that column is shared: each of its pairs applies in "
     "every group that contains both ids.";
 const std::string CERT_METRICS = " bound, gap (NULL when no bound is known) and proven_optimal (1.0 when the "
-                                 "guarantee is 'exact', else 0.0) are the solver's certificate.";
+                                 "guarantee is 'exact' with a plan, else 0.0; a proven-infeasible result is 0.0) are the solver's certificate.";
 
 // ── the families ─────────────────────────────────────────────────────────────
 
@@ -286,9 +286,13 @@ vector<Family> Families() {
 	         "row_number() OVER (ORDER BY _g, model_id, _pos) AS row_order FROM _gantt ORDER BY row_order",
 	     std::string(SCHEDULE_GANTT) +
 	         Objectives("'late_jobs', 'makespan', 'total_weighted_tardiness'" + CERT_NAMES, "_late, _mk, _twt" + CERT_VALUES,
-	                    "(SELECT _g, model_id, count(*) FILTER (WHERE _end > _dues[_k])::DOUBLE AS _late, "
-	                    "any_value(_r.makespan) AS _mk, any_value(_r.total_weighted_tardiness) AS _twt, any_value(_r) AS _r "
-	                    "FROM _gantt GROUP BY _g, model_id)"),
+	                    // From _sol, not the Gantt rows: a refused schedule_exact has no rows there, and its
+	                    // group must still show guarantee 'refused' (proven_optimal 0, NULL values).
+	                    "(SELECT s._g, s.model_id, CASE WHEN s._r.guarantee = 'refused' THEN NULL ELSE "
+	                    "coalesce(l._late, 0) END AS _late, s._r.makespan AS _mk, s._r.total_weighted_tardiness "
+	                    "AS _twt, s._r AS _r FROM _sol s LEFT JOIN (SELECT _g, model_id, count(*) FILTER (WHERE "
+	                    "_end > _dues[_k])::DOUBLE AS _late FROM _gantt GROUP BY _g, model_id) l ON l._g IS NOT "
+	                    "DISTINCT FROM s._g AND l.model_id = s.model_id)"),
 	     "schedule",
 	     "Table macro: single-machine scheduling as one row per job, a Gantt chart{schema}: the group column, "
 	     "model_id (the algorithm), resource (the "
@@ -296,7 +300,9 @@ vector<Family> Families() {
 	     "status ('on time' / 'late'), guarantee, bound, gap. A job's setup runs before it, so the last end is the makespan. Each group of "
 	     "data is one machine, scheduled by every schedule_* algorithm in algorithms (default ['best_of']). "
 	     "setup_data is a table or '(SELECT ...)' with columns from_id, to_id, value (from_id NULL: before the "
-	     "first job); a missing pair costs 0. Job ids must be unique per group." + PAIRS_GROUP_NOTE + CERT_NOTE,
+	     "first job); a missing pair costs 0. Job ids must be unique per group. 'exact' is refused for groups of "
+	     "more than 14 jobs, and such a group has no rows here (the objectives show guarantee 'refused' as "
+	     "proven_optimal 0 and NULL values)." + PAIRS_GROUP_NOTE + CERT_NOTE,
 	     "Table macro: the objectives of single-machine scheduling per group and algorithm{schema}: the group "
 	     "column, model_id (the algorithm), metric (bound, gap, late_jobs, makespan, proven_optimal, "
 	     "total_weighted_tardiness), value, conf_low, conf_high." + CERT_METRICS + " bound is a lower bound on "

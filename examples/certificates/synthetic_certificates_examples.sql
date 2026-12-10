@@ -125,6 +125,7 @@ SELECT bool_and(total_value = bound AND bound = optimum AND gap = 0) FILTER (WHE
        bool_and(bound >= optimum AND total_value < optimum) FILTER (WHERE proven_optimal = 0.0)
            AS heuristic_bound_is_valid_upper_bound,
        bool_and(abs(gap - (bound - total_value) / greatest(abs(total_value), 1)) < 1e-12) AS gap_formula_holds,
+       bool_and(bound >= total_value) AS bound_is_on_the_right_side,
        max(proven_optimal) FILTER (WHERE model_id = 'best_of') = 1.0 AS best_of_proven_here
 FROM crate_claims, crates_optimum;
 
@@ -237,11 +238,14 @@ UNION ALL SELECT 'mip_gap 0.5', r.total_value, r.guarantee, r.bound, round(r.gap
 
 -- gap 0: exact and equal to the enumerated optimum. gap 0.5: whatever the
 -- solver stops with is a load that fits, its bound is at least the optimum,
--- and it is called exact only if it is the optimum.
+-- and an 'exact' label implies the optimum (not the converse: an optimal
+-- incumbent without a proof is correctly 'feasible'). The solve is single-
+-- threaded with a fixed seed, so the loose run is pinned as 'feasible': if a
+-- HiGHS upgrade changes that, this check fails and the example is updated.
 SELECT p.r.guarantee = 'exact' AND p.r.total_value = optimum AND p.r.gap = 0 AS default_gap_proves_enumerated_optimum,
-       l.r.guarantee IN ('feasible', 'exact') AS loose_gap_is_feasible_or_exact,
+       l.r.guarantee = 'feasible' AS loose_run_is_feasible,
        l.r.bound >= optimum - 1e-9 AND l.r.total_value <= optimum AS loose_bound_brackets_optimum,
-       (l.r.guarantee = 'exact') = (l.r.total_value = optimum) AS exact_only_when_optimal,
+       l.r.guarantee <> 'exact' OR l.r.total_value = optimum AS exact_only_when_optimal,
        list_sum([l.w[i][1] FOR i IN range(1, 15) IF l.r.selected[i]]) <= 1000.0
            AND list_sum([l.w[i][2] FOR i IN range(1, 15) IF l.r.selected[i]]) <= 20.0 AS loose_load_fits_both_dimensions
 FROM truck_proven p, truck_loose l, truck_optimum;
@@ -314,6 +318,13 @@ SELECT bool_and(status = 'infeasible') AS every_mckp_member_says_infeasible,
        bool_and(guarantee = 'exact') AS infeasibility_is_proven
 FROM campaign_plan;
 
+-- A proven-infeasible result is 'exact' about the infeasibility, but there is no
+-- plan to be optimal: the summaries report proven_optimal 0 for it.
+SELECT bool_and(value = 0.0) AS infeasible_mckp_is_not_proven_optimal
+FROM opt_mckp_objectives_by('campaign', 'region', 'level', 'lift', 'spend', budget := 12.0,
+                            algorithms := ['greedy_incremental', 'lp_rounding', 'exact', 'best_of'])
+WHERE metric = 'proven_optimal';
+
 SELECT r.status = 'infeasible' AND r.violated = 'budget[1]' AND r.chosen IS NULL AND r.total_value IS NULL AS scalar_infeasible_no_plan
 FROM (SELECT opt_mckp_exact([1, 1, 2, 2, 3, 3], [1.0, 2.0, 1.0, 2.0, 1.0, 2.0],
                             [[5.0], [9.0], [5.0], [9.0], [5.0], [9.0]], [12.0]) AS r);
@@ -352,6 +363,11 @@ SELECT bool_and(status = 'infeasible') AS every_lotsize_member_says_infeasible,
        bool_and(production IS NULL) AS no_production_plan,
        bool_and(guarantee = 'exact') AS infeasibility_is_proven
 FROM bk_plan;
+
+SELECT bool_and(value = 0.0) AS infeasible_lotsize_is_not_proven_optimal
+FROM opt_lotsize_objectives_by('bk_demand', 'bk_items', 'bk_usage', 'bk_capacity',
+                               algorithms := ['lot_for_lot', 'silver_meal_capacitated', 'exact', 'best_of'])
+WHERE metric = 'proven_optimal';
 
 .print ''
 .print 'Done.'

@@ -16,7 +16,7 @@ label-setting dynamic program, without calling the extension.
 | `opt_schedule_wspt` | Highest priority per minute of run time first | Strong when nearly everything is late; ignores due dates and changeovers. 291 on M1 |
 | `opt_schedule_atcs` | Apparent tardiness cost with setups: weighs priority, slack and changeover together | A dispatch rule for this objective; 168 on M1, 87 on M2 |
 | `opt_schedule_local_search` | ATCS, then swaps any two jobs and relocates one job while that helps | Usually the best heuristic (60 on M1, the optimum), but a local optimum: 55 on M2 against 47 |
-| `opt_schedule_exact` | Held-Karp dynamic program over (finished set, last job), keeping every undominated clock | The proven optimum. Exponential: **refuses more than 14 jobs** with an error naming the heuristic to use |
+| `opt_schedule_exact` | Held-Karp dynamic program over (finished set, last job), keeping every undominated clock | The proven optimum. Exponential: **refuses more than 14 jobs**: guarantee `'refused'`, every other field NULL; use the heuristics there |
 | `opt_schedule_best_of` | Runs the four heuristics, returns the lowest weighted tardiness | Usable at any size, **does not use `exact`'s order, and can lose to it** (55 vs 47 on M2; its bound shows 47 and its gap 8/55). With at most 14 jobs, run `exact` too |
 | `opt_schedule_by` | Table macro, a Gantt chart: one row per job with `start`, `end`, `setup`, `tardiness`, `status` | Grouped machines from a job table and a `from_id, to_id, value` changeover table (`from_id` NULL = before the first job) |
 | `opt_schedule_objectives_by` | Table macro, one row per (member, metric) | Compare members: `total_weighted_tardiness`, `makespan`, `late_jobs`, `bound`, `gap`, `proven_optimal` |
@@ -40,7 +40,7 @@ both machines here, every gap 1), so there a large gap does not mean a poor orde
 
 | File | Description | Data Source |
 |------|-------------|-------------|
-| [`synthetic_scheduling_examples.sql`](synthetic_scheduling_examples.sql) | Two machines (P6 and a 5-job queue), DP-proven optima 60 and 47; every member on scalars, the Gantt chart from `_by`, `_objectives_by`, the certificate, 32 checks | Synthetic, deterministic (P6 from `test/sql/pilot_scenarios.test`) |
+| [`synthetic_scheduling_examples.sql`](synthetic_scheduling_examples.sql) | Two machines (P6 and a 5-job queue), DP-proven optima 60 and 47; every member on scalars, the Gantt chart from `_by`, `_objectives_by`, the certificate, 35 checks | Synthetic, deterministic (P6 from `test/sql/pilot_scenarios.test`) |
 
 ## Quick Start
 

@@ -78,8 +78,20 @@ SolveResult Solve(const LinearTemplate &model, const SolveOptions &options);
 //! Solve the LP relaxation (integrality dropped): a bound for a MIP, and duals.
 SolveResult SolveRelaxation(const LinearTemplate &model, const SolveOptions &options);
 
-//! Relative gap convention shared by every family's certificate.
+//! Relative gap convention shared by every family's certificate (a display
+//! value: the max(|objective|, 1) floor keeps it finite at objective 0).
 double RelativeGap(double objective, double bound);
+
+//! Rounding noise between an objective and a bound computed in another order.
+constexpr double CERTIFY_TOLERANCE = 1e-9;
+//! What a MIP solve can prove: HiGHS' own feasibility tolerance, relative.
+constexpr double SOLVER_CERTIFY_TOLERANCE = 1e-6;
+
+//! Whether an objective meets a proven bound, so the answer is optimal. Purely
+//! relative, with NO absolute floor: the verdict must not depend on the units of
+//! the values. With a floor of 1, any answer on an instance whose values are
+//! all below 1e-9 "met" its bound, and heuristics were labelled 'exact'.
+bool Agrees(double objective, double bound, double rel_tol = CERTIFY_TOLERANCE);
 
 } // namespace solver
 } // namespace duckdb
