@@ -1,6 +1,6 @@
 # Changelog
 
-## v2026.12.09
+## v2026.12.10
 
 Fixes from a post-release review of v2026.12.05/v2026.12.06. Several results were labelled `'exact'` that were
 not proven; if you stored or ranked on `guarantee` or `proven_optimal` from those releases, re-run the affected
