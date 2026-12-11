@@ -12,13 +12,13 @@ description: >
   `duckdb_functions()` tags and `anofox_contract_version()`. Use when the user
   wants to see, chart, present or report an optimization result, or to wire
   optimize's output into another anofox extension.
-version: 2026.12.09
+version: 2026.12.10
 user-invocable: false
 ---
 
 # Anofox Optimize — Visualize the Decision
 
-**Extension:** `anofox_optimize` v2026.12.09 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.10 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 Every `*_by` and `*_objectives_by` long form returns a table in one of the
 anofox integration contract's schemas, which

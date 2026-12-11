@@ -12,13 +12,13 @@ description: >
   rejected. Use when preparing changeover, setup, substitution or covariance
   data, when results come back attached to the wrong rows, or when a solver
   raises about matrix size, ids or values.
-version: 2026.12.09
+version: 2026.12.10
 user-invocable: false
 ---
 
 # Anofox Optimize — Data Prep
 
-**Extension:** `anofox_optimize` v2026.12.09 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
+**Extension:** `anofox_optimize` v2026.12.10 | **DuckDB:** v1.5.6 / v2.0.1 | **Dual naming:** `anofox_optimize_*` and `opt_*` (true aliases, same description)
 
 The solvers are scalar functions over lists: they know positions, not your
 keys. Every mistake worth worrying about happens at the boundary between rows
