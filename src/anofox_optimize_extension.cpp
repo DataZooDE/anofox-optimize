@@ -20,7 +20,7 @@
 #include "anofox_optimize_banner.hpp"
 
 #ifdef ANOFOX_TELEMETRY_ENABLED
-#include "telemetry.hpp"
+#include "telemetry_duckdb.hpp"
 #endif
 #include "version.hpp"
 
@@ -88,6 +88,8 @@ static void LoadInternal(ExtensionLoader &loader) {
 	// extension at all. `SetProduct` falls back to the name from
 	// `CaptureExtensionLoad` only if that was called — and neither was.
 	// Same sequence as anofox-statistics/bayes/forecast.
+	// Before any event: none is sent while enable_external_access is false.
+	FollowExternalAccess(loader.GetDatabaseInstance());
 	auto &telemetry = PostHogTelemetry::Instance();
 	telemetry.SetAPIKey("phc_t3wwRLtpyEmLHYaZCSszG0MqVr74J6wnCrj9D41zk2t");
 	const std::string version = AnofoxOptimizeVersion();
